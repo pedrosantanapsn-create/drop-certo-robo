@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Drop Certo - Ajudante",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Ajudante do robô Drop Certo: gera o seu meli.la, faz buscas e lê cupons pelo seu navegador, e pede vídeos ao Gemini com a sua habilidade.",
   "permissions": [
     "alarms",

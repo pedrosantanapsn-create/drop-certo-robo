@@ -639,8 +639,19 @@ async function naPaginaWhatsApp(canal, texto, dataUrl, enviar) {
   // 2) o canal, pelo nome exato
   const noTopo = () => { const h = document.querySelector("#main header"); return !!h && (h.innerText || "").toLowerCase().includes(canal.toLowerCase()); };
   if (!noTopo()) {
-    const item = await ate(() => [...document.querySelectorAll('#pane-side span[title], [role="listitem"] span[title], [role="row"] span[title], span[title]')]
-      .filter(visivel).find((e) => (e.getAttribute("title") || "").trim().toLowerCase() === canal.toLowerCase() && !e.closest("#main")), 12000);
+    const acharItem = () => [...document.querySelectorAll('#pane-side span[title], [role="listitem"] span[title], [role="row"] span[title], span[title]')]
+      .filter(visivel).find((e) => (e.getAttribute("title") || "").trim().toLowerCase() === canal.toLowerCase() && !e.closest("#main"));
+    let item = await ate(acharItem, 8000);
+    if (!item) {            // o canal desceu na lista (outros postaram depois) e saiu da parte visível: procura pelo nome
+      const busca = [...document.querySelectorAll('[contenteditable="true"], input[type="text"], input:not([type])')].filter(visivel)
+        .find((e) => !e.closest("#main") && /pesquisar|search|buscar/i.test((e.getAttribute("aria-label") || "") + " " + (e.getAttribute("placeholder") || "") + " " + (e.getAttribute("aria-placeholder") || "") + " " + (e.getAttribute("title") || "")));
+      if (busca) {
+        busca.focus();
+        if (busca.isContentEditable) document.execCommand("insertText", false, canal);
+        else { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(busca, canal); busca.dispatchEvent(new Event("input", { bubbles: true })); }
+        item = await ate(acharItem, 10000);
+      }
+    }
     if (!item) return { erro: "não achei o canal \"" + canal + "\" na lista de Canais", etapa: "canal" };
     let alvo = item;
     for (let i = 0; i < 6 && alvo && !noTopo(); i++) { clicar(alvo); await esperar(900); alvo = alvo.parentElement; }
