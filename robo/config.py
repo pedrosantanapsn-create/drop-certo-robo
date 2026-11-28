@@ -130,8 +130,8 @@ RAPIDO = _env_bool("RAPIDO", False)          # rodada leve: só comandos; arte/v
 JA_AVISOU = _env_bool("JA_AVISOU", False)    # rodada completa depois da leve: não repete o "⏳ Recebi!"
 AJUDANTE = _env_bool("AJUDANTE", True)
 # Canais-fonte (canais públicos de ofertas no Telegram lidos pelo robô) — ver robo/canais.py
-CANAIS_MAX_DIA = int(_env("CANAIS_MAX_DIA", "30") or 30)      # ofertas por dia vindas dos canais
-CANAIS_FILA_MAX = int(_env("CANAIS_FILA_MAX", "20") or 20)    # não pega mais se a fila já tem isso
+CANAIS_MAX_DIA = max(int(_env("CANAIS_MAX_DIA", "100") or 100), 100)      # ofertas por dia vindas dos canais
+CANAIS_FILA_MAX = max(int(_env("CANAIS_FILA_MAX", "40") or 40), 40)    # não pega mais se a fila já tem isso
 CANAIS_MINUTOS = int(_env("CANAIS_MINUTOS", "10") or 10)      # de quanto em quanto tempo olha os canais
 # Canais que põem a marca/logo deles nas fotos: o robô NÃO usa a foto do post deles (só a foto oficial da loja).
 # Lista separada por vírgula; "todos" = nunca usar foto de canal nenhum.
@@ -169,8 +169,9 @@ POSTAR_DAS = int(_env("POSTAR_DAS", "10"))          # primeiro post do dia
 POSTAR_ATE = int(_env("POSTAR_ATE", "23"))         # depois disso, só no dia seguinte
 # Modo "hora" (padrão da fila): 1 post a cada 30 min; no pico, a cada 20 min (3 por hora)
 HORARIOS_PICO = _env("HORARIOS_PICO", "11:30-13:30,19:00-23:00")
-MINUTOS_FORA_PICO = int(_env("MINUTOS_FORA_PICO", "30"))
-MINUTOS_NO_PICO = int(_env("MINUTOS_NO_PICO", "20"))
+# 28/11/2026, a pedido: canal e site sem freio (só os vídeos são limitados) — 1 post a cada 5 min, até 100/dia
+MINUTOS_FORA_PICO = min(int(_env("MINUTOS_FORA_PICO", "5") or 5), 5)
+MINUTOS_NO_PICO = min(int(_env("MINUTOS_NO_PICO", "5") or 5), 5)
 
 # --- Página de roteiros (kits para criar o vídeo à mão no Gemini) ---
 ROTEIROS = _env_bool("ROTEIROS", True)
