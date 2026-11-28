@@ -9,6 +9,10 @@ on:
         description: "Mensagem do Telegram (preenchida pelo modo instantâneo)"
         required: false
         default: ""
+      canais:
+        description: "agora = ler os canais-fonte já (pedido pelo vigia do servidor)"
+        required: false
+        default: ""
 
 # Rodadas normais esperam uma pela outra; as do modo instantâneo (com mensagem)
 # rodam cada uma no seu grupo, para nenhuma mensagem ser descartada da fila.
@@ -23,6 +27,7 @@ jobs:
     env:
       TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
       UPDATE_JSON: ${{ inputs.update }}
+      PEDIDO_CANAIS: ${{ inputs.canais }}
       ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
       CANAL_ID: ${{ secrets.CANAL_ID }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -136,7 +141,10 @@ jobs:
           CANAIS=$(curl -s "${SUPABASE_URL}/rest/v1/config?chave=eq.canais_proximo&select=valor" \
             -H "apikey: ${SUPABASE_SERVICE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_KEY}" \
             | grep -o '"valor":"[0-9]*"' | grep -o '[0-9]\+' || true)
-          if [ -n "$CANAIS" ] && [ "$(date +%s)" -ge "$CANAIS" ]; then
+          if [ "$PEDIDO_CANAIS" = "agora" ]; then
+            echo "O vigia do servidor viu post novo num canal-fonte: lendo os canais agora."
+            echo "canais=sim" >> "$GITHUB_OUTPUT"
+          elif [ -n "$CANAIS" ] && [ "$(date +%s)" -ge "$CANAIS" ]; then
             echo "canais=sim" >> "$GITHUB_OUTPUT"
           fi
           # Ajudante do PC: links meli.la prontos (ou erros) esperando para entrar na fila
@@ -216,11 +224,19 @@ jobs:
       # só com o básico instalado (poucos segundos). Se a mensagem precisar de arte/vídeo, ele manda o
       # "⏳ Recebi!" e pede a rodada completa (código de saída 10).
       - name: Ler canais-fonte
+        id: canais
         if: steps.checar.outputs.canais == 'sim'
         continue-on-error: true
         run: |
           pip install -q requests beautifulsoup4 Pillow
           python main.py --canais
+          # Entrou oferta e a fila está na hora? Posta nesta mesma rodada, sem esperar a próxima.
+          PROXIMA=$(curl -s "${SUPABASE_URL}/rest/v1/config?chave=eq.fila_proxima&select=valor" \
+            -H "apikey: ${SUPABASE_SERVICE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_KEY}" \
+            | grep -o '"valor":"[0-9]*"' | grep -o '[0-9]\+' || true)
+          if [ -n "$PROXIMA" ] && [ "$(date +%s)" -ge "$PROXIMA" ]; then
+            echo "postar=sim" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Resposta rápida
         id: rapida
@@ -243,21 +259,21 @@ jobs:
           fi
 
       - name: Instalar dependências
-        if: steps.checar.outputs.tem == 'sim' && steps.rapida.outputs.completo != 'nao'
+        if: (steps.checar.outputs.tem == 'sim' || steps.canais.outputs.postar == 'sim') && steps.rapida.outputs.completo != 'nao'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-inter espeak-ng
           pip install -q -r requirements.txt
 
       # Voz Kokoro (gratuita, roda no próprio robô): o modelo fica guardado no cache
       - name: Modelo da voz (cache)
-        if: steps.checar.outputs.tem == 'sim' && steps.rapida.outputs.completo != 'nao'
+        if: (steps.checar.outputs.tem == 'sim' || steps.canais.outputs.postar == 'sim') && steps.rapida.outputs.completo != 'nao'
         uses: actions/cache@v5
         with:
           path: modelos
           key: kokoro-v1.0
 
       - name: Baixar modelo da voz (só na 1ª vez)
-        if: steps.checar.outputs.tem == 'sim' && steps.rapida.outputs.completo != 'nao'
+        if: (steps.checar.outputs.tem == 'sim' || steps.canais.outputs.postar == 'sim') && steps.rapida.outputs.completo != 'nao'
         run: |
           mkdir -p modelos
           base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
@@ -266,7 +282,7 @@ jobs:
           ls -la modelos
 
       - name: Rodar o robô
-        if: steps.checar.outputs.tem == 'sim' && steps.rapida.outputs.completo != 'nao'
+        if: (steps.checar.outputs.tem == 'sim' || steps.canais.outputs.postar == 'sim') && steps.rapida.outputs.completo != 'nao'
         env:
           JA_AVISOU: ${{ steps.rapida.outputs.completo == 'sim' && '1' || '' }}
         run: python main.py

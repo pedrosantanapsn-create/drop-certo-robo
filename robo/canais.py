@@ -83,6 +83,29 @@ def lista() -> list[str]:
     return _json(CHAVE_LISTA, [])
 
 
+ARQUIVO_VIGIA = "robo/canais_fonte.json"
+
+
+def publicar_para_o_vigia(canais: list[str] | None = None, estado: dict | None = None) -> None:
+    """Publica a lista de canais e o último post que o robô já leu de cada um.
+
+    O vigia do servidor (ajudante/servidor/vigia.py) compara isso com a página pública do canal:
+    se apareceu post mais novo, ele chama o robô na hora em vez de esperar a próxima rodada.
+    """
+    import tempfile
+    from pathlib import Path
+    try:
+        dados = {"canais": canais if canais is not None else lista(),
+                 "estado": estado if estado is not None else _json(CHAVE_ESTADO, {}),
+                 "t": int(datetime.now(fila.FUSO).timestamp())}
+        with tempfile.TemporaryDirectory() as pasta:
+            arq = Path(pasta) / "canais_fonte.json"
+            arq.write_text(json.dumps(dados), encoding="utf-8")
+            supabase.enviar_arquivo(arq, ARQUIVO_VIGIA, "application/json")
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Vigia (lista de canais): {str(erro)[:120]}")
+
+
 def _limpar_nome(nome: str) -> str:
     nome = (nome or "").strip()
     nome = re.sub(r"^(https?://)?(www\.)?(t\.me|telegram\.me)/(s/)?", "", nome, flags=re.I).lstrip("@").split("/")[0]
@@ -108,6 +131,7 @@ def adicionar(nome: str) -> str:
     estado[canal] = max(p["id"] for p in posts)          # começa a partir de agora (não despeja o passado)
     supabase.gravar_config(CHAVE_ESTADO, json.dumps(estado))
     supabase.gravar_config(CHAVE_PROXIMO, "0")
+    publicar_para_o_vigia(atual, estado)
     com_oferta = sum(1 for p in posts if _ofertas_do_post(p))
     return (f"📡 @{canal} adicionado. Li {len(posts)} posts recentes e {com_oferta} parecem ofertas que eu sei usar.\n"
             "A partir de agora, cada oferta nova de tecnologia desse canal entra na fila com o SEU link.")
@@ -120,6 +144,7 @@ def tirar(nome: str) -> str:
     if len(novo) == len(atual):
         return "Esse canal não está na lista. Veja em /canais."
     supabase.gravar_config(CHAVE_LISTA, json.dumps(novo))
+    publicar_para_o_vigia(novo)
     return f"🗑️ @{canal} saiu da lista de canais-fonte."
 
 
@@ -461,6 +486,7 @@ def rodar(avisar) -> int:
     supabase.gravar_config(CHAVE_ESTADO, json.dumps(estado))
     supabase.gravar_config(CHAVE_VISTOS, json.dumps(dict(sorted(vistos.items(), key=lambda kv: kv[1])[-600:])))
     supabase.gravar_config(CHAVE_DIA, json.dumps(dia))
+    publicar_para_o_vigia(canais, estado)
     if novas:
         fila.adicionar(novas)
     if novas or pedidas:
