@@ -393,6 +393,8 @@ def _postar_cupons(canal: str, texto: str, avisar) -> bool:
         if not post:
             continue
         telegram.enviar_html(config.CANAL_ID, post["html"])
+        from . import whatsapp
+        whatsapp.cupom(post["html"])
         feitos.append(marca)
         estado["n"] += 1
         avisar(f"🎟️ Cupom {codigo} ({loja}) publicado no canal — visto em @{canal}."

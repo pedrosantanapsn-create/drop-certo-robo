@@ -85,3 +85,11 @@ el("gemini").addEventListener("click", () => {
       : "Gemini: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
   });
 });
+
+el("whats").addEventListener("click", () => {
+  el("estado").textContent = "Abrindo o WhatsApp Web e preparando (até 1 minuto)…";
+  chrome.runtime.sendMessage({ tipo: "testarWhatsApp", canal: el("canalWa").value.trim() }, (r) => {
+    el("estado").textContent = r && r.ok ? "DEU CERTO: foto e texto prontos no canal (não enviei)."
+      : "WhatsApp: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
+  });
+});

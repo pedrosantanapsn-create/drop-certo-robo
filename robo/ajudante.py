@@ -213,6 +213,9 @@ def importar(avisar) -> int:
     for p in _ler({"status": "eq.pronto", "select": "id,loja,chave,url,link,dados", "order": "feito_em.asc",
                    "limit": "20"}):
         dados = p.get("dados") or {}
+        if p.get("loja") == "whatsapp":                        # publicado no canal do WhatsApp: nada a fazer
+            _mudar(p["id"], {"status": "importado"})
+            continue
         if p.get("loja") == "video_gemini":                    # vídeo do Gemini pronto: publica
             from . import geminivideo
             try:
@@ -255,7 +258,9 @@ def importar(avisar) -> int:
         avisar(f"🧩 O ajudante gerou {postas} link(s) meli.la seu(s) — já estão na fila. /fila para ver.")
 
     for p in _ler({"status": "eq.erro", "loja": "neq._sistema", "select": "id,loja,url,erro", "limit": "10"}):
-        if p.get("loja") == "video_gemini":
+        if p.get("loja") == "whatsapp":
+            avisar(f"📱 WhatsApp: o ajudante não conseguiu publicar no canal.\nMotivo: {str(p.get('erro'))[:400]}")
+        elif p.get("loja") == "video_gemini":
             avisar(f"🎬 O ajudante não conseguiu fazer o vídeo no Gemini.\nMotivo: {str(p.get('erro'))[:500]}\n"
                    "Esse vídeo do dia não sai (a oferta já foi para o canal e o site).")
         elif str(p.get("loja", "")).startswith("cupons_"):

@@ -28,6 +28,17 @@ chrome.runtime.onMessage.addListener((msg, _de, responder) => {
     gerarMeli(msg.url).then((r) => responder(r)).catch((e) => responder({ link: "", erro: String(e) }));
     return true;                                   // resposta assíncrona
   }
+  if (msg && msg.tipo === "testarWhatsApp") {
+    publicarWhatsApp(msg.canal || CANAL_WA_PADRAO, "Teste do Drop Certo\nlinha 2 do teste\nhttps://certodrop.netlify.app", IMAGEM_TESTE, false)
+      .catch((e) => ({ erro: String(e) }))
+      .then(async (r) => {
+        if (r.ok) await guardar({ whatsappOk: true });   // libera o envio automático: o robô só pede depois deste teste passar
+        await guardar({ estado: r.ok ? "Teste do WhatsApp: DEU CERTO — a foto e o texto ficaram prontos no canal (não enviei). Feche a prévia no X."
+                                     : "Teste do WhatsApp: " + (r.erro || "sem resposta") + (r.etapa ? " [etapa: " + r.etapa + "]" : "") });
+        try { responder(r); } catch (_) { /* janelinha já fechada */ }
+      });
+    return true;
+  }
   if (msg && msg.tipo === "testarGemini") {
     prepararGemini({ skill: SKILL_PADRAO, prompt: "faca em video", imagem: IMAGEM_TESTE }, false)
       .catch((e) => ({ erro: String(e) }))
@@ -55,9 +66,9 @@ async function cabecalhos(extra) {
 }
 
 async function sinalDeVida(precisaLogin) {
-  const { geminiOk } = await ler(["geminiOk"]);     // só vira verdade depois que o teste do Gemini passa neste navegador
+  const { geminiOk, whatsappOk } = await ler(["geminiOk", "whatsappOk"]);     // só vira verdade depois que o teste do Gemini passa neste navegador
   const corpo = { loja: "_sistema", chave: "_batimento", status: "sinal",
-                  dados: { precisa_login: !!precisaLogin, onde: "extensao", versao: chrome.runtime.getManifest().version, gemini: !!geminiOk },
+                  dados: { precisa_login: !!precisaLogin, onde: "extensao", versao: chrome.runtime.getManifest().version, gemini: !!geminiOk, whatsapp: !!whatsappOk },
                   feito_em: new Date().toISOString() };
   let r = await fetch(TABELA + "?chave=eq._batimento", {
     method: "PATCH", headers: await cabecalhos({ Prefer: "return=representation" }), body: JSON.stringify(corpo) });
@@ -252,13 +263,29 @@ async function rodada() {
       return;
     }
     try { await videoGemini(); } catch (e) { await guardar({ ultimoErro: "Gemini: " + String(e).slice(0, 150), ultimoErroQuando: Date.now() }); }
-    const r = await fetch(TABELA + "?status=eq.pendente&loja=in.(ml,busca_terabyte,busca_amazon,cupons_terabyte,cupons_ml)&select=id,loja,chave,url,dados&order=criado_em.asc&limit=3",
+    const r = await fetch(TABELA + "?status=eq.pendente&loja=in.(ml,busca_terabyte,busca_amazon,cupons_terabyte,cupons_ml,whatsapp)&select=id,loja,chave,url,dados&order=criado_em.asc&limit=3",
                           { headers: await cabecalhos() });
     const pedidos = r.ok ? await r.json() : [];
     let { feitos = [], total = 0 } = await ler(["feitos", "total"]);
     for (const p of pedidos) {
       feitos = feitos.filter((t) => Date.now() - t < 3600000);
       if (feitos.length >= MAX_POR_HORA) break;
+      if (p.loja === "whatsapp") {                             // publicar no canal do WhatsApp
+        const d = p.dados || {};
+        let w;
+        try { w = await publicarWhatsApp(d.canal || CANAL_WA_PADRAO, String(d.texto || ""), p.url || "", true); }
+        catch (e) { w = { erro: String(e).slice(0, 160) }; }
+        if (w.ok) {
+          await responder(p.id, { status: "pronto" });
+          total += 1;
+          await guardar({ ultimo: "WhatsApp: " + String(d.texto || "").split("\n")[0].slice(0, 40), ultimoQuando: Date.now(), total });
+        } else {
+          await responder(p.id, { status: "erro", erro: "WhatsApp (" + (w.etapa || "início") + "): " + (w.erro || "sem detalhe") });
+          await guardar({ ultimoErro: "WhatsApp: " + (w.erro || ""), ultimoErroQuando: Date.now() });
+        }
+        await dormir(8000);
+        continue;
+      }
       if (String(p.loja).startsWith("cupons_")) {             // página de cupons da loja
         const c = await executarNaAba(p.url, naPaginaCupons, []);
         feitos.push(Date.now());
@@ -568,4 +595,113 @@ async function videoGemini() {
   await guardar({ ultimo: "vídeo do Gemini: " + String(gv.dados.nome || "").slice(0, 40), ultimoQuando: Date.now(), total: total + 1,
                   estado: "Ligado. Vídeo do Gemini entregue ao robô." });
   await fechar();
+}
+
+
+// =============================================================================================
+// WHATSAPP — publica no SEU canal pelo WhatsApp Web deste navegador (você conecta pelo QR code).
+// Caminho: ícone "Canais" → canal pelo nome → cola a foto → escreve a legenda → enviar.
+// =============================================================================================
+const WHATSAPP = "https://web.whatsapp.com/";
+const CANAL_WA_PADRAO = "CertoDrop";
+
+// ---- Roda DENTRO do WhatsApp Web ----
+async function naPaginaWhatsApp(canal, texto, dataUrl, enviar) {
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visivel = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  const ate = async (fn, limite) => { const fim = Date.now() + limite; while (Date.now() < fim) { const v = fn(); if (v) return v; await esperar(350); } return null; };
+  const clicar = (el) => { for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+  const rotulo = (e) => ((e.getAttribute("aria-label") || "") + " " + (e.getAttribute("title") || "") + " " + (e.getAttribute("data-icon") || "")).trim();
+  const colarTexto = (caixa, t) => {
+    caixa.focus();
+    const d = new DataTransfer(); d.setData("text/plain", t);
+    caixa.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+  };
+
+  // 0) carregou? (QR code = precisa conectar o celular)
+  const pronto = await ate(() => {
+    if (document.querySelector('canvas[aria-label*="QR" i], [data-ref] canvas')) return "qr";
+    const usarAqui = [...document.querySelectorAll("button, [role='button']")].filter(visivel).find((b) => /^(usar aqui|use here)$/i.test((b.innerText || "").trim()));
+    if (usarAqui) { clicar(usarAqui); return null; }
+    return [...document.querySelectorAll("button, [role='button'], [role='tab'], [data-navbar-item-index]")].filter(visivel).find((b) => /^(canais|channels)\b/i.test(rotulo(b))) ? "ok" : null;
+  }, 60000);
+  if (pronto === "qr") return { login: true, erro: "o WhatsApp pediu o QR code: conecte o celular neste navegador (web.whatsapp.com)", etapa: "login" };
+  if (!pronto) return { erro: "o WhatsApp Web não terminou de carregar", etapa: "carregar" };
+
+  // 1) aba Canais
+  const titulo = () => [...document.querySelectorAll("header h1, header [role='heading'], h1")].filter(visivel).some((h) => /^(canais|channels)$/i.test((h.innerText || "").trim()));
+  if (!titulo()) {
+    const botao = [...document.querySelectorAll("button, [role='button'], [role='tab'], [data-navbar-item-index]")].filter(visivel).find((b) => /^(canais|channels)\b/i.test(rotulo(b)));
+    clicar(botao);
+    await ate(titulo, 8000);
+  }
+
+  // 2) o canal, pelo nome exato
+  const noTopo = () => { const h = document.querySelector("#main header"); return !!h && (h.innerText || "").toLowerCase().includes(canal.toLowerCase()); };
+  if (!noTopo()) {
+    const item = await ate(() => [...document.querySelectorAll('#pane-side span[title], [role="listitem"] span[title], [role="row"] span[title], span[title]')]
+      .filter(visivel).find((e) => (e.getAttribute("title") || "").trim().toLowerCase() === canal.toLowerCase() && !e.closest("#main")), 12000);
+    if (!item) return { erro: "não achei o canal \"" + canal + "\" na lista de Canais", etapa: "canal" };
+    let alvo = item;
+    for (let i = 0; i < 6 && alvo && !noTopo(); i++) { clicar(alvo); await esperar(900); alvo = alvo.parentElement; }
+  }
+  if (!noTopo()) return { erro: "cliquei no canal \"" + canal + "\" mas ele não abriu", etapa: "canal" };
+
+  // 3) caixa "Digite uma atualização"
+  const caixaBase = () => [...document.querySelectorAll('#main footer [contenteditable="true"], #main [contenteditable="true"][role="textbox"]')].filter(visivel)[0];
+  const caixa = await ate(caixaBase, 12000);
+  if (!caixa) return { erro: "não achei a caixa de escrever do canal (você é administrador dele?)", etapa: "caixa" };
+
+  let ondeEscrever = caixa;
+  if (dataUrl) {                                   // 4) foto: cola como Ctrl+V → abre a prévia com "Adicione uma legenda"
+    const blob = await (await fetch(dataUrl)).blob();
+    const arquivo = new File([blob], "produto.jpg", { type: blob.type || "image/jpeg" });
+    const d = new DataTransfer(); d.items.add(arquivo);
+    caixa.focus();
+    caixa.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+    const legenda = await ate(() => [...document.querySelectorAll('[contenteditable="true"]')].filter(visivel)
+      .find((e) => e !== caixa && !caixa.contains(e) && !e.closest("#main footer")), 12000);
+    if (!legenda) return { erro: "colei a foto mas a prévia com a legenda não abriu", etapa: "foto" };
+    ondeEscrever = legenda;
+    await esperar(1200);
+  }
+
+  // 5) texto (colado, para manter as quebras de linha)
+  colarTexto(ondeEscrever, texto);
+  await esperar(900);
+  const primeira = texto.split("\n")[0].trim().slice(0, 18).toLowerCase();
+  if (primeira && !(ondeEscrever.innerText || "").toLowerCase().includes(primeira)) {
+    ondeEscrever.focus();
+    document.execCommand("insertText", false, texto.replace(/\n+/g, " · "));   // plano B: numa linha só
+    await esperar(600);
+    if (!(ondeEscrever.innerText || "").toLowerCase().includes(primeira)) return { erro: "não consegui escrever o texto na caixa", etapa: "texto" };
+  }
+  if (!enviar) return { ok: true, preparado: true };
+
+  // 6) enviar
+  const botaoEnviar = () => [...document.querySelectorAll('[aria-label="Enviar"], [aria-label="Send"], [data-icon="send"], [data-icon="wds-ic-send-filled"], [data-icon*="send"]')]
+    .filter(visivel).map((e) => e.closest("button, [role='button']") || e).pop();
+  const b = await ate(botaoEnviar, 10000);
+  if (!b) return { erro: "o botão de enviar não apareceu", etapa: "enviar" };
+  clicar(b);
+  const foi = await ate(() => !document.body.contains(ondeEscrever) || !(ondeEscrever.innerText || "").trim(), 20000);
+  if (!foi) return { erro: "cliquei em enviar mas a mensagem não saiu", etapa: "enviar" };
+  await esperar(2500);
+  return { ok: true };
+}
+// ---------------------------------------------------------------------------------------------
+
+async function publicarWhatsApp(canal, texto, imagem, enviar) {
+  if (!texto.trim()) return { erro: "pedido sem texto", etapa: "início" };
+  let dataUrl = "";
+  if (imagem) { try { dataUrl = await imagemComoDataUrl(imagem); } catch (_) { dataUrl = ""; } }   // sem foto, vai só o texto
+  const abertas = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
+  let aba = abertas[0];
+  if (aba) { await chrome.tabs.update(aba.id, { active: true }); }
+  else { aba = await chrome.tabs.create({ url: WHATSAPP, active: true }); await esperarCarregar(aba.id, 60000); await dormir(5000); }
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaWhatsApp, args: [canal, texto, dataUrl, !!enviar] });
+    return (r && r.result) || { erro: "o WhatsApp Web não respondeu" };
+  } catch (e) { return { erro: String(e).slice(0, 160) }; }
+  // a aba do WhatsApp fica aberta de propósito: abrir de novo a cada mensagem chama atenção e demora
 }

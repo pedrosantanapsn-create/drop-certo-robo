@@ -146,6 +146,8 @@ def postar_se_for_hora(avisar) -> int:
         else:
             try:
                 telegram.enviar_html(config.CANAL_ID, c["html"])
+                from . import whatsapp
+                whatsapp.cupom(c["html"])
                 feitos += 1
                 avisar(f"✅ Cupom {c['codigo']} publicado no canal (horário marcado).")
             except Exception as erro:  # noqa: BLE001

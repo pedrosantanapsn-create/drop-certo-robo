@@ -22,7 +22,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
+from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, whatsapp, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
 from robo.produto import Produto, _para_float, baixar_imagens, buscar_produto, formatar_preco, ler_mensagem
 
 AJUDA = """🤖 Robô Drop Certo
@@ -572,9 +572,15 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
         try:
             # print inteiro (recorte falhou) fica feio no canal: aí vai a arte
             foto_canal = fotos[0] if fotos and not (foto_enviada and fotos[0] == foto_enviada) else caminho_arte
-            telegram.enviar_foto(config.CANAL_ID, foto_canal,
-                                 canal.legenda(produto, menor30, produto.link_canal), html=True)
+            legenda_canal = canal.legenda(produto, menor30, produto.link_canal)
+            telegram.enviar_foto(config.CANAL_ID, foto_canal, legenda_canal, html=True)
             status.append(f"• Canal {config.CANAL_ID}: publicado ✅")
+            try:
+                linha_wa = whatsapp.oferta(produto, fotos[0] if fotos else None, pontos, legenda_canal)
+                if linha_wa:
+                    status.append(linha_wa)
+            except Exception as erro:  # noqa: BLE001
+                status.append(f"• WhatsApp: erro ao pedir — {str(erro)[:100]}")
         except Exception as erro:  # noqa: BLE001
             status.append(f"• Canal: erro — {str(erro)[:120]}")
 
@@ -1291,6 +1297,7 @@ def postar_cupom(chat_id, texto: str) -> None:
         telegram.enviar_texto(chat_id, "Para cancelar: /cancelar_cupom " + cupom["codigo"] + dica)
         return
     telegram.enviar_html(config.CANAL_ID, cupom["html"])
+    whatsapp.cupom(cupom["html"])
     telegram.enviar_texto(chat_id, f"✅ Cupom {cupom['codigo']} publicado no canal {config.CANAL_ID}.{dica}")
 
 

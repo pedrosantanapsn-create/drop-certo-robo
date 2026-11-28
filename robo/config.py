@@ -61,6 +61,17 @@ TIKTOK_MAX_DIA = min(int(_env("TIKTOK_MAX_DIA", "3") or 3), 3)
 TIKTOK_SO_PICO = _env_bool("TIKTOK_SO_PICO", False)
 TIKTOK_INTERVALO_H = max(float(_env("TIKTOK_INTERVALO_H", "3") or 3), 3.0)  # horas mínimas entre vídeos
 VIDEO_PONTOS_MINIMOS = int(_env("VIDEO_PONTOS_MINIMOS", "60") or 60)   # só os melhores produtos viram vídeo
+# Canal do WhatsApp (pelo WhatsApp Web do servidor, através do ajudante). A pedido: 8 por dia; oferta muito boa
+# e cupom entram a mais, sem descontar do limite.
+WHATSAPP = _env_bool("WHATSAPP", True)
+WHATSAPP_CANAL = _env("WHATSAPP_CANAL", "CertoDrop")
+WHATSAPP_MAX_DIA = int(_env("WHATSAPP_MAX_DIA", "8") or 8)
+WHATSAPP_PONTOS = int(_env("WHATSAPP_PONTOS", "60") or 60)                 # mínimo para entrar nas 8 do dia
+WHATSAPP_INTERVALO_MIN = int(_env("WHATSAPP_INTERVALO_MIN", "60") or 60)   # entre as ofertas normais
+WHATSAPP_EXCEPCIONAL_PONTOS = int(_env("WHATSAPP_EXCEPCIONAL_PONTOS", "85") or 85)
+WHATSAPP_EXCEPCIONAL_DESCONTO = int(_env("WHATSAPP_EXCEPCIONAL_DESCONTO", "40") or 40)
+WHATSAPP_FOLGA_MIN = int(_env("WHATSAPP_FOLGA_MIN", "10") or 10)           # mínimo entre quaisquer duas mensagens
+
 # Vídeo feito pelo Gemini (assinatura da conta do projeto) através do ajudante do servidor
 GEMINI_VIDEO = _env_bool("GEMINI_VIDEO", True)
 GEMINI_VIDEOS_DIA = min(int(_env("GEMINI_VIDEOS_DIA", "1") or 1), 3)     # o plano dá 3 por dia; começa com 1
