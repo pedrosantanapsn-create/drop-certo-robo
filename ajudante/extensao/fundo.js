@@ -333,7 +333,7 @@ async function rodada() {
 // Um vídeo por vez. Como demora minutos, o trabalho continua de uma "olhada" para a outra (estado "gv").
 // =============================================================================================
 const GEMINI = "https://gemini.google.com/app?hl=pt-BR";
-const SKILL_PADRAO = "criador-videos-drop-certo-v5";
+const SKILL_PADRAO = "criador-videos-drop-certo-v6";
 const IMAGEM_TESTE = "https://raw.githubusercontent.com/pedrosantanapsn-create/drop-certo-robo/main/robo/recursos/mascote.jpg";
 const GEMINI_LIMITE_MS = 12 * 60 * 1000;
 const PEDACO = 600000;
