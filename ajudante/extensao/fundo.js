@@ -34,7 +34,7 @@ chrome.runtime.onMessage.addListener((msg, _de, responder) => {
       .then(async (r) => {
         if (r.ok) await guardar({ geminiOk: true });  // libera os vídeos automáticos: o robô só pede depois deste teste passar
         // a janelinha fecha quando a aba do Gemini abre: o resultado fica guardado
-        await guardar({ estado: r.ok ? "Teste do Gemini: DEU CERTO — habilidade, foto e texto ficaram na caixa (não enviei). Feche a aba do Gemini."
+        await guardar({ estado: r.ok ? "Teste do Gemini: DEU CERTO — habilidade, foto e texto entraram na caixa (não enviei; ela se limpa sozinha em 20 s). Pode fechar a aba do Gemini."
                                      : "Teste do Gemini: " + (r.erro || "sem resposta") + (r.etapa ? " [etapa: " + r.etapa + "]" : "") });
         try { responder(r); } catch (_) { /* janelinha já fechada */ }
       });
@@ -360,6 +360,14 @@ async function naPaginaGemini(skill, prompt, dataUrl, enviar) {
   if (!editor) return { erro: "não achei a caixa de texto do Gemini", etapa: "caixa" };
   const area = editor.closest("input-area-v2, .input-area, .text-input-field, form") || editor.parentElement.parentElement.parentElement.parentElement;
 
+  // 0) rascunho antigo (o Gemini guarda o que ficou na caixa sem enviar): limpa antes de começar
+  const limpar = async () => {
+    for (const b of [...area.querySelectorAll("button")].filter(visivel)
+      .filter((x) => /remover|remove|excluir|cancelar envio/i.test((x.getAttribute("aria-label") || "") + " " + (x.getAttribute("mattooltip") || "")))) { clicar(b); await esperar(300); }
+    if ((editor.innerText || "").trim()) { editor.focus(); getSelection().selectAllChildren(editor); document.execCommand("delete", false); await esperar(300); }
+  };
+  await limpar();
+
   // 1) habilidade: "@" abre a lista
   noFim(editor);
   document.execCommand("insertText", false, "@");
@@ -422,7 +430,10 @@ async function naPaginaGemini(skill, prompt, dataUrl, enviar) {
   noFim(editor);
   document.execCommand("insertText", false, " " + prompt);
   await esperar(600);
-  if (!enviar) return { ok: true, preparado: true };
+  if (!enviar) {                                    // teste: mostra por 20 s e limpa, para não ficar rascunho salvo
+    setTimeout(() => { limpar(); }, 20000);
+    return { ok: true, preparado: true };
+  }
 
   // 4) enviar
   const botao = () => [...document.querySelectorAll("button")].filter(visivel)
