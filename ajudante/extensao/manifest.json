@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Drop Certo - Ajudante",
-  "version": "1.2.0",
-  "description": "Ajudante do robô Drop Certo: gera o seu meli.la e faz buscas na Terabyte e na Amazon e lê as páginas de cupons pelo seu navegador.",
+  "version": "1.3.0",
+  "description": "Ajudante do robô Drop Certo: gera o seu meli.la, faz buscas e lê cupons pelo seu navegador, e pede vídeos ao Gemini com a sua habilidade.",
   "permissions": [
     "alarms",
     "storage",
@@ -14,7 +14,11 @@
     "https://produto.mercadolivre.com.br/*",
     "https://www.terabyteshop.com.br/*",
     "https://www.amazon.com.br/*",
-    "https://euctzxrnxeizgtnmlesn.supabase.co/*"
+    "https://euctzxrnxeizgtnmlesn.supabase.co/*",
+    "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*",
+    "https://raw.githubusercontent.com/*"
   ],
   "background": {
     "service_worker": "fundo.js"

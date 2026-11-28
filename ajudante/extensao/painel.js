@@ -76,3 +76,12 @@ el("cuponsTera").addEventListener("click", () => testarCupons("https://www.terab
 el("cuponsMl").addEventListener("click", () => testarCupons("https://www.mercadolivre.com.br/cupons"));
 
 mostrar();
+
+el("gemini").addEventListener("click", () => {
+  el("estado").textContent = "Abrindo o Gemini e preparando (uns 30 segundos)…";
+  chrome.runtime.sendMessage({ tipo: "testarGemini" }, (r) => {
+    el("estado").textContent = r && r.ok
+      ? "DEU CERTO: a habilidade, a foto e o texto estão na caixa do Gemini (aba aberta). Não enviei — feche a aba."
+      : "Gemini: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
+  });
+});

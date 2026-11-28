@@ -22,7 +22,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
+from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
 from robo.produto import Produto, _para_float, baixar_imagens, buscar_produto, formatar_preco, ler_mensagem
 
 AJUDA = """🤖 Robô Drop Certo
@@ -509,6 +509,7 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
     status.append(f"• Textos: {origem}")
 
     numero_achado = 0
+    quer_gemini = False
     # 3. Arte e vídeo — alterna o modelo (cores, ordem das cenas) a cada post
     try:
         numero = int(str((supabase.ler_config("modelo_video") or {}).get("valor") or 0)) if supabase.ativo() else 0
@@ -526,6 +527,9 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
             faz_video, motivo_video = redes.vale_video(produto, fotos, pontos)
             if not faz_video:
                 raise RuntimeError(motivo_video)
+            if geminivideo.disponivel():          # o vídeo do dia é o do Gemini (já vem com mascote, preço e fala)
+                quer_gemini = True
+                raise RuntimeError("pedi este ao Gemini pelo ajudante — sai sozinho no Instagram e no TikTok em alguns minutos")
             numero_achado = redes.proximo_achado()
             if numero_achado:                   # o número vai na cena final e na fala; o site mostra o mesmo número
                 textos["achado"] = numero_achado
@@ -576,6 +580,12 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
 
     # 4b. Instagram (Reels automático)
     legenda_redes = legenda.montar_legenda(produto, textos, com_link=False)
+    if quer_gemini:
+        try:
+            if not geminivideo.pedir(produto, fotos[0], legenda_redes):
+                status.append("• Gemini: já havia um pedido igual hoje")
+        except Exception as erro:  # noqa: BLE001
+            status.append(f"• Gemini: não consegui pedir o vídeo — {str(erro)[:140]}")
     reserva = 1 if ranking.reservado_hoje() else 0     # dia de Top 5: guarda 1 vaga para o vídeo das 20h
     limite_ig = max(config.INSTAGRAM_MAX_DIA - reserva, 0) if config.INSTAGRAM_MAX_DIA else 0
     feitos_ig = relatorio.postados_hoje("instagram") if (config.INSTAGRAM_MAX_DIA and supabase.ativo()) else 0

@@ -54,7 +54,9 @@ def sinal() -> dict | None:
     if not linhas or not linhas[0].get("feito_em"):
         return None
     quando = datetime.fromisoformat(str(linhas[0]["feito_em"]).replace("Z", "+00:00"))
-    return {"quando": quando, "precisa_login": bool((linhas[0].get("dados") or {}).get("precisa_login"))}
+    dados = linhas[0].get("dados") or {}
+    return {"quando": quando, "precisa_login": bool(dados.get("precisa_login")), "gemini": bool(dados.get("gemini")),
+            "versao": str(dados.get("versao") or "")}
 
 
 def ligado() -> bool:
@@ -211,6 +213,14 @@ def importar(avisar) -> int:
     for p in _ler({"status": "eq.pronto", "select": "id,loja,chave,url,link,dados", "order": "feito_em.asc",
                    "limit": "20"}):
         dados = p.get("dados") or {}
+        if p.get("loja") == "video_gemini":                    # vídeo do Gemini pronto: publica
+            from . import geminivideo
+            try:
+                geminivideo.publicar(p, avisar)
+            except Exception as erro:  # noqa: BLE001
+                avisar(f"🎬 Gemini: o vídeo chegou mas não consegui publicar ({str(erro)[:200]})")
+            _mudar(p["id"], {"status": "importado"})
+            continue
         if str(p.get("loja", "")).startswith("cupons_"):       # página de cupons lida: manda os novos
             from . import cuponslojas
             try:
@@ -245,7 +255,10 @@ def importar(avisar) -> int:
         avisar(f"🧩 O ajudante gerou {postas} link(s) meli.la seu(s) — já estão na fila. /fila para ver.")
 
     for p in _ler({"status": "eq.erro", "loja": "neq._sistema", "select": "id,loja,url,erro", "limit": "10"}):
-        if str(p.get("loja", "")).startswith("cupons_"):
+        if p.get("loja") == "video_gemini":
+            avisar(f"🎬 O ajudante não conseguiu fazer o vídeo no Gemini.\nMotivo: {str(p.get('erro'))[:500]}\n"
+                   "Esse vídeo do dia não sai (a oferta já foi para o canal e o site).")
+        elif str(p.get("loja", "")).startswith("cupons_"):
             avisar(f"🎟️ O ajudante não conseguiu ler a página de cupons:\n{p['url']}\nMotivo: {str(p.get('erro'))[:300]}")
         elif str(p.get("loja", "")).startswith("busca_"):
             avisar(f"🧩 O ajudante não conseguiu fazer a busca:\n{p['url']}\nMotivo: {str(p.get('erro'))[:600]}")

@@ -28,6 +28,18 @@ chrome.runtime.onMessage.addListener((msg, _de, responder) => {
     gerarMeli(msg.url).then((r) => responder(r)).catch((e) => responder({ link: "", erro: String(e) }));
     return true;                                   // resposta assíncrona
   }
+  if (msg && msg.tipo === "testarGemini") {
+    prepararGemini({ skill: SKILL_PADRAO, prompt: "faca em video", imagem: IMAGEM_TESTE }, false)
+      .catch((e) => ({ erro: String(e) }))
+      .then(async (r) => {
+        if (r.ok) await guardar({ geminiOk: true });  // libera os vídeos automáticos: o robô só pede depois deste teste passar
+        // a janelinha fecha quando a aba do Gemini abre: o resultado fica guardado
+        await guardar({ estado: r.ok ? "Teste do Gemini: DEU CERTO — habilidade, foto e texto ficaram na caixa (não enviei). Feche a aba do Gemini."
+                                     : "Teste do Gemini: " + (r.erro || "sem resposta") + (r.etapa ? " [etapa: " + r.etapa + "]" : "") });
+        try { responder(r); } catch (_) { /* janelinha já fechada */ }
+      });
+    return true;
+  }
   if (msg && msg.tipo === "agora") { rodada().then(() => responder({ ok: true })); return true; }
 });
 
@@ -43,8 +55,10 @@ async function cabecalhos(extra) {
 }
 
 async function sinalDeVida(precisaLogin) {
+  const { geminiOk } = await ler(["geminiOk"]);     // só vira verdade depois que o teste do Gemini passa neste navegador
   const corpo = { loja: "_sistema", chave: "_batimento", status: "sinal",
-                  dados: { precisa_login: !!precisaLogin, onde: "extensao" }, feito_em: new Date().toISOString() };
+                  dados: { precisa_login: !!precisaLogin, onde: "extensao", versao: chrome.runtime.getManifest().version, gemini: !!geminiOk },
+                  feito_em: new Date().toISOString() };
   let r = await fetch(TABELA + "?chave=eq._batimento", {
     method: "PATCH", headers: await cabecalhos({ Prefer: "return=representation" }), body: JSON.stringify(corpo) });
   if (r.ok && (await r.json()).length) return true;
@@ -237,6 +251,7 @@ async function rodada() {
       chrome.action.setBadgeText({ text: "!" });
       return;
     }
+    try { await videoGemini(); } catch (e) { await guardar({ ultimoErro: "Gemini: " + String(e).slice(0, 150), ultimoErroQuando: Date.now() }); }
     const r = await fetch(TABELA + "?status=eq.pendente&loja=in.(ml,busca_terabyte,busca_amazon,cupons_terabyte,cupons_ml)&select=id,loja,chave,url,dados&order=criado_em.asc&limit=3",
                           { headers: await cabecalhos() });
     const pedidos = r.ok ? await r.json() : [];
@@ -309,4 +324,218 @@ async function rodada() {
   } finally {
     trabalhando = false;
   }
+}
+
+
+// =============================================================================================
+// VÍDEO PELO GEMINI — abre o Gemini (já logado na conta do projeto), chama a habilidade com "@",
+// cola a foto do produto, envia, espera o vídeo e devolve ao robô em pedaços (tabela de pedidos).
+// Um vídeo por vez. Como demora minutos, o trabalho continua de uma "olhada" para a outra (estado "gv").
+// =============================================================================================
+const GEMINI = "https://gemini.google.com/app?hl=pt-BR";
+const SKILL_PADRAO = "criador-videos-drop-certo-v5";
+const IMAGEM_TESTE = "https://raw.githubusercontent.com/pedrosantanapsn-create/drop-certo-robo/main/robo/recursos/mascote.jpg";
+const GEMINI_LIMITE_MS = 12 * 60 * 1000;
+const PEDACO = 600000;
+
+async function imagemComoDataUrl(endereco) {
+  const r = await fetch(endereco);
+  if (!r.ok) throw new Error("não consegui baixar a foto do produto (" + r.status + ")");
+  const blob = await r.blob();
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return "data:" + (blob.type || "image/jpeg") + ";base64," + btoa(bin);
+}
+
+// ---- Roda DENTRO da página do Gemini: escolhe a habilidade, cola a foto, escreve e (se enviar) manda ----
+async function naPaginaGemini(skill, prompt, dataUrl, enviar) {
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visivel = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  const ate = async (fn, limite) => { const fim = Date.now() + limite; while (Date.now() < fim) { const v = fn(); if (v) return v; await esperar(300); } return null; };
+  const clicar = (el) => { for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+  const noFim = (el) => { el.focus(); const s = getSelection(); s.selectAllChildren(el); s.collapseToEnd(); };
+
+  const editor = await ate(() => [...document.querySelectorAll('rich-textarea [contenteditable="true"], div.ql-editor[contenteditable="true"], [contenteditable="true"][role="textbox"]')].find(visivel), 25000);
+  if (!editor) return { erro: "não achei a caixa de texto do Gemini", etapa: "caixa" };
+  const area = editor.closest("input-area-v2, .input-area, .text-input-field, form") || editor.parentElement.parentElement.parentElement.parentElement;
+
+  // 1) habilidade: "@" abre a lista
+  noFim(editor);
+  document.execCommand("insertText", false, "@");
+  const acharOpcao = () => [...document.querySelectorAll('[role="option"], mat-option, [role="menuitem"], [role="listbox"] li, [role="listbox"] button, .mat-mdc-option, li, button')]
+    .filter((e) => visivel(e) && !editor.contains(e))
+    .filter((e) => { const t = (e.innerText || "").trim().toLowerCase(); return t.includes(skill.toLowerCase()) && t.length < 160; })
+    .sort((a, b) => (a.innerText || "").length - (b.innerText || "").length)[0];
+  let opcao = await ate(acharOpcao, 3500);
+  if (!opcao) {                                   // lista comprida: filtra digitando o começo do nome
+    document.execCommand("insertText", false, skill.slice(0, 10));
+    opcao = await ate(acharOpcao, 6000);
+  }
+  if (!opcao) return { erro: "a habilidade @" + skill + " não apareceu na lista do Gemini", etapa: "habilidade" };
+  clicar(opcao);
+  await esperar(900);
+  if (!(editor.innerText || "").toLowerCase().includes(skill.toLowerCase().slice(0, 12))) {
+    return { erro: "cliquei na habilidade mas ela não entrou na caixa de texto", etapa: "habilidade" };
+  }
+
+  // 2) foto do produto: colar (como o Ctrl+V); se não pegar, pelo campo de arquivo ou arrastando
+  const blob = await (await fetch(dataUrl)).blob();
+  const arquivo = new File([blob], "produto.jpg", { type: blob.type || "image/jpeg" });
+  const transf = () => { const d = new DataTransfer(); d.items.add(arquivo); return d; };
+  const temFoto = () => [...area.querySelectorAll("img")].some((i) => visivel(i) && /^(blob:|data:|https:\/\/lh3\.)/.test(i.src || "") && i.getBoundingClientRect().width > 24)
+    || !!area.querySelector('uploader-file-preview, .file-preview, [data-test-id*="preview"], .attachment-preview-wrapper');
+  noFim(editor);
+  editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transf(), bubbles: true, cancelable: true }));
+  let foto = await ate(temFoto, 7000);
+  if (!foto) {
+    const campo = document.querySelector('input[type="file"]');
+    if (campo) { campo.files = transf().files; campo.dispatchEvent(new Event("change", { bubbles: true })); foto = await ate(temFoto, 7000); }
+  }
+  if (!foto) {
+    for (const t of ["dragenter", "dragover", "drop"]) editor.dispatchEvent(new DragEvent(t, { dataTransfer: transf(), bubbles: true, cancelable: true }));
+    foto = await ate(temFoto, 7000);
+  }
+  if (!foto) return { erro: "não consegui anexar a foto do produto no Gemini", etapa: "foto" };
+  await esperar(3500);                              // tempo de a foto subir
+
+  // 3) texto
+  noFim(editor);
+  document.execCommand("insertText", false, " " + prompt);
+  await esperar(600);
+  if (!enviar) return { ok: true, preparado: true };
+
+  // 4) enviar
+  const botao = () => [...document.querySelectorAll("button")].filter(visivel)
+    .find((b) => /enviar mensagem|send message|^enviar$|^send$/i.test((b.getAttribute("aria-label") || "").trim()) && !b.disabled && b.getAttribute("aria-disabled") !== "true")
+    || [...area.querySelectorAll("button.send-button, button[class*='send']")].filter(visivel).find((b) => !b.disabled);
+  const b = await ate(botao, 15000);
+  if (!b) return { erro: "o botão de enviar do Gemini não ficou disponível", etapa: "enviar" };
+  clicar(b);
+  const foi = await ate(() => (editor.innerText || "").trim().length < 3 || /\/app\/[0-9a-f]{8,}/.test(location.pathname), 15000);
+  if (!foi) return { erro: "cliquei em enviar mas a mensagem não saiu", etapa: "enviar" };
+  return { ok: true };
+}
+
+// ---- Roda DENTRO da página do Gemini: o vídeo já ficou pronto? Se sim, devolve o arquivo ----
+async function naPaginaGeminiVideo() {
+  const videos = [...document.querySelectorAll("video")];
+  const v = videos[videos.length - 1];
+  const endereco = v ? (v.currentSrc || v.src || (v.querySelector("source") || {}).src || "") : "";
+  const respostas = [...document.querySelectorAll("model-response, .model-response-text, message-content")];
+  const ultimo = respostas.length ? (respostas[respostas.length - 1].innerText || "").trim().slice(0, 400) : "";
+  if (!endereco) return { aguardando: true, texto: ultimo };
+  try {
+    const r = await fetch(endereco, { credentials: "include" });
+    if (!r.ok) return { endereco, erro: "o Gemini recusou o download (" + r.status + ")" };
+    const blob = await r.blob();
+    const b64 = await new Promise((ok, falha) => { const l = new FileReader(); l.onload = () => ok(String(l.result).split(",")[1] || ""); l.onerror = () => falha(l.error); l.readAsDataURL(blob); });
+    return { endereco, b64, tipo: blob.type || "video/mp4" };
+  } catch (e) {
+    return { endereco, erro: String(e).slice(0, 120) };   // o fundo tenta baixar direto
+  }
+}
+// ---------------------------------------------------------------------------------------------
+
+async function prepararGemini(d, enviar) {
+  const dataUrl = await imagemComoDataUrl(d.imagem);
+  const aba = await chrome.tabs.create({ url: GEMINI, active: true });
+  await esperarCarregar(aba.id, 45000);
+  await dormir(4000);
+  const atual = await chrome.tabs.get(aba.id);
+  if (!/^https:\/\/gemini\.google\.com\//.test(atual.url || "")) {
+    try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ }
+    return { erro: "o Gemini pediu login: entre na conta do projeto neste navegador", login: true };
+  }
+  let res;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaGemini,
+                                                       args: [d.skill || SKILL_PADRAO, d.prompt || "faca em video", dataUrl, !!enviar] });
+    res = (r && r.result) || { erro: "a página do Gemini não respondeu" };
+  } catch (e) { res = { erro: String(e).slice(0, 160) }; }
+  if (res.erro) { try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ } }
+  res.tabId = aba.id;
+  return res;                                       // no teste (enviar=false) a aba fica aberta para você conferir
+}
+
+async function videoGemini() {
+  let { gv } = await ler(["gv"]);
+  if (!gv) {
+    const r = await fetch(TABELA + "?status=eq.pendente&loja=eq.video_gemini&select=id,url,dados&order=criado_em.asc&limit=1",
+                          { headers: await cabecalhos() });
+    const lista = r.ok ? await r.json() : [];
+    if (!lista.length) return;
+    const p = lista[0], dados = p.dados || {};
+    await guardar({ estado: "Gemini: preparando o vídeo de " + String(dados.nome || "").slice(0, 40) + "…" });
+    let res;
+    try { res = await prepararGemini({ skill: dados.skill, prompt: dados.prompt, imagem: p.url }, true); }
+    catch (e) { res = { erro: String(e).slice(0, 160) }; }
+    if (!res.ok) {
+      await responder(p.id, { status: "erro", erro: "Gemini (" + (res.etapa || "início") + "): " + (res.erro || "sem detalhe") });
+      await guardar({ ultimoErro: "Gemini: " + (res.erro || ""), ultimoErroQuando: Date.now() });
+      return;
+    }
+    await guardar({ gv: { id: p.id, tabId: res.tabId, inicio: Date.now(), dados } });
+    return;
+  }
+  // Já tem um vídeo sendo gerado: ficou pronto?
+  const fechar = async () => { try { await chrome.tabs.remove(gv.tabId); } catch (_) { /* já fechada */ } await chrome.storage.local.remove("gv"); };
+  let res;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaGeminiVideo });
+    res = (r && r.result) || { aguardando: true };
+  } catch (e) {
+    await responder(gv.id, { status: "erro", erro: "Gemini: a aba do vídeo foi fechada (" + String(e).slice(0, 80) + ")" });
+    await fechar();
+    return;
+  }
+  const minutos = Math.round((Date.now() - gv.inicio) / 60000);
+  if (res.aguardando) {
+    const recusa = /n[ãa]o (posso|consigo|foi poss[íi]vel|[ée] poss[íi]vel)|limite|atingiu|tente novamente|try again|can't|cannot/i.test(res.texto || "")
+                   && !/gerar o seu v[íi]deo|generating/i.test(res.texto || "");
+    if ((recusa && minutos >= 1) || Date.now() - gv.inicio > GEMINI_LIMITE_MS) {
+      await responder(gv.id, { status: "erro", erro: "Gemini não entregou o vídeo em " + minutos + " min. Resposta: " + (res.texto || "(vazia)").slice(0, 300) });
+      await fechar();
+    } else {
+      await guardar({ estado: "Gemini: gerando o vídeo (" + minutos + " min)…" });
+    }
+    return;
+  }
+  let b64 = res.b64 || "";
+  if (!b64 && res.endereco && /^https:/.test(res.endereco)) {      // plano B: o fundo baixa direto (com o login do navegador)
+    try {
+      const r = await fetch(res.endereco, { credentials: "include" });
+      if (r.ok) {
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        b64 = btoa(bin);
+      }
+    } catch (_) { /* fica sem */ }
+  }
+  if (!b64 || b64.length < 20000) {
+    if (Date.now() - gv.inicio > GEMINI_LIMITE_MS) {
+      await responder(gv.id, { status: "erro", erro: "Gemini: o vídeo apareceu mas não consegui baixar (" + (res.erro || "arquivo vazio") + ")" });
+      await fechar();
+    }
+    return;                                        // tenta de novo na próxima olhada
+  }
+  const partes = Math.ceil(b64.length / PEDACO);
+  for (let i = 0; i < partes; i++) {
+    const corpo = { loja: "_sistema", chave: "gvparte:" + gv.id + ":" + String(i).padStart(3, "0"), url: "", status: "parte",
+                    dados: { b: b64.slice(i * PEDACO, (i + 1) * PEDACO) } };
+    const r = await fetch(TABELA + "?on_conflict=chave", { method: "POST", body: JSON.stringify(corpo),
+      headers: await cabecalhos({ Prefer: "resolution=merge-duplicates,return=minimal" }) });
+    if (!r.ok && r.status !== 409) {
+      await responder(gv.id, { status: "erro", erro: "Gemini: vídeo pronto, mas falhou o envio ao robô (parte " + i + ", " + r.status + ")" });
+      await fechar();
+      return;
+    }
+  }
+  const dados = Object.assign({}, gv.dados, { partes, tamanho: b64.length });
+  await responder(gv.id, { status: "pronto", dados });
+  let { total = 0 } = await ler(["total"]);
+  await guardar({ ultimo: "vídeo do Gemini: " + String(gv.dados.nome || "").slice(0, 40), ultimoQuando: Date.now(), total: total + 1,
+                  estado: "Ligado. Vídeo do Gemini entregue ao robô." });
+  await fechar();
 }
