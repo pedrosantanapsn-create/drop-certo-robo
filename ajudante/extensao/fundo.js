@@ -363,21 +363,40 @@ async function naPaginaGemini(skill, prompt, dataUrl, enviar) {
   // 1) habilidade: "@" abre a lista
   noFim(editor);
   document.execCommand("insertText", false, "@");
-  const acharOpcao = () => [...document.querySelectorAll('[role="option"], mat-option, [role="menuitem"], [role="listbox"] li, [role="listbox"] button, .mat-mdc-option, li, button')]
-    .filter((e) => visivel(e) && !editor.contains(e))
-    .filter((e) => { const t = (e.innerText || "").trim().toLowerCase(); return t.includes(skill.toLowerCase()) && t.length < 160; })
-    .sort((a, b) => (a.innerText || "").length - (b.innerText || "").length)[0];
+  // A opção fica numa lista logo abaixo (ou acima) da caixa: "nome-da-habilidade  descrição comprida…".
+  // Pega o menor elemento visível perto da caixa cujo texto traz o nome (a barra lateral fica de fora).
+  const acharOpcao = () => {
+    const c = area.getBoundingClientRect(), nome = skill.toLowerCase();
+    return [...document.querySelectorAll("body *")]
+      .filter((e) => !editor.contains(e) && !e.contains(editor) && visivel(e))
+      .filter((e) => { const r = e.getBoundingClientRect();
+                       return r.left >= c.left - 60 && r.right <= c.right + 60 && r.top > c.top - 420 && r.bottom < c.bottom + 420; })
+      .filter((e) => (e.innerText || "").toLowerCase().includes(nome))
+      .sort((x, y) => (x.innerText || "").length - (y.innerText || "").length)[0];
+  };
+  const entrou = () => (editor.innerText || "").toLowerCase().includes(skill.toLowerCase());
   let opcao = await ate(acharOpcao, 3500);
   if (!opcao) {                                   // lista comprida: filtra digitando o começo do nome
     document.execCommand("insertText", false, skill.slice(0, 10));
     opcao = await ate(acharOpcao, 6000);
   }
   if (!opcao) return { erro: "a habilidade @" + skill + " não apareceu na lista do Gemini", etapa: "habilidade" };
-  clicar(opcao);
-  await esperar(900);
-  if (!(editor.innerText || "").toLowerCase().includes(skill.toLowerCase().slice(0, 12))) {
-    return { erro: "cliquei na habilidade mas ela não entrou na caixa de texto", etapa: "habilidade" };
+  // clica no item e, se não entrar, nos elementos em volta dele (o clique pode estar ligado à linha inteira)
+  let alvo = opcao;
+  for (let i = 0; i < 4 && alvo && !entrou(); i++) {
+    clicar(alvo);
+    await esperar(900);
+    alvo = alvo.parentElement;
   }
+  if (!entrou()) {                                // último recurso: Enter/Tab na caixa, como no teclado
+    for (const tecla of ["Enter", "Tab"]) {
+      if (entrou()) break;
+      editor.focus();
+      for (const t of ["keydown", "keyup"]) editor.dispatchEvent(new KeyboardEvent(t, { key: tecla, code: tecla, keyCode: tecla === "Enter" ? 13 : 9, which: tecla === "Enter" ? 13 : 9, bubbles: true, cancelable: true }));
+      await esperar(900);
+    }
+  }
+  if (!entrou()) return { erro: "achei a habilidade na lista, mas o clique não a colocou na caixa de texto", etapa: "habilidade" };
 
   // 2) foto do produto: colar (como o Ctrl+V); se não pegar, pelo campo de arquivo ou arrastando
   const blob = await (await fetch(dataUrl)).blob();
