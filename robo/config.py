@@ -103,7 +103,10 @@ PALAVRAS_ML = _env("PALAVRAS_ML", "")
 # Desligado a pedido (17/11/2026): os posts do canal levam o link DIRETO da loja, sem passar pela página
 # "Indo para a loja…" (site/r.html). Sem isso o relatório não conta os cliques do canal (só os do site).
 RASTREAR_CLIQUES = False
-SITE_URL = _env("SITE_URL", "https://certodrop.netlify.app")
+SITE_URL = _env("SITE_URL", "https://dropcerto.tech")
+if "netlify.app" in SITE_URL:            # domínio próprio desde 29/11/2026 (a variável antiga do GitHub pode ter o endereço velho)
+    SITE_URL = "https://dropcerto.tech"
+WHATSAPP_LINK = _env("WHATSAPP_LINK", "https://whatsapp.com/channel/0029Vb8wBtz4IBhHQGjEYG46")   # canal do WhatsApp (convite público)
 
 # --- Vídeo "Top 5" (terça, quinta e domingo às 20h; prévia às 19h) ---
 VIDEO_TOP = _env_bool("VIDEO_TOP", True)

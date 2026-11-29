@@ -14,7 +14,7 @@
 </style>
 </head>
 <body>
-<main><h1 style="font-size:20px">Indo para a loja…</h1><p id="msg">Se não abrir sozinho, <a id="ir" href="https://certodrop.netlify.app/">toque aqui</a>.</p></main>
+<main><h1 style="font-size:20px">Indo para a loja…</h1><p id="msg">Se não abrir sozinho, <a id="ir" href="https://dropcerto.tech/">toque aqui</a>.</p></main>
 <script src="config.js"></script>
 <script>
 (function(){
@@ -30,11 +30,11 @@
     titulo.textContent = ok ? 'Abrir a oferta' : 'Essa oferta saiu do ar';
     msg.textContent = ok ? 'Você vai sair do Drop Certo para ' + host + '. ' : 'Veja as ofertas de hoje no nosso site. ';
     var botao = document.createElement('a');
-    botao.href = ok ? destino : 'https://certodrop.netlify.app/';
+    botao.href = ok ? destino : 'https://dropcerto.tech/';
     botao.rel = 'noopener nofollow'; botao.textContent = ok ? 'Abrir a loja' : 'Ver ofertas';
     botao.style.cssText = 'display:inline-block;margin-top:14px;padding:12px 22px;border-radius:12px;background:#FFD43B;color:#0B1220;font-weight:700;text-decoration:none';
     msg.appendChild(document.createElement('br')); msg.appendChild(botao);
-    if (!ok) setTimeout(function(){ location.replace('https://certodrop.netlify.app/'); }, 2500);
+    if (!ok) setTimeout(function(){ location.replace('https://dropcerto.tech/'); }, 2500);
     return;
   }
   document.getElementById('ir').href = destino;

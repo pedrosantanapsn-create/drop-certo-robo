@@ -29,7 +29,7 @@ chrome.runtime.onMessage.addListener((msg, _de, responder) => {
     return true;                                   // resposta assíncrona
   }
   if (msg && msg.tipo === "testarWhatsApp") {
-    publicarWhatsApp(msg.canal || CANAL_WA_PADRAO, "Teste do Drop Certo\nlinha 2 do teste\nhttps://certodrop.netlify.app", IMAGEM_TESTE, false)
+    publicarWhatsApp(msg.canal || CANAL_WA_PADRAO, "Teste do Drop Certo\nlinha 2 do teste\nhttps://dropcerto.tech", IMAGEM_TESTE, false)
       .catch((e) => ({ erro: String(e) }))
       .then(async (r) => {
         if (r.ok) await guardar({ whatsappOk: true });   // libera o envio automático: o robô só pede depois deste teste passar

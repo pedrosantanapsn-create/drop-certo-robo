@@ -591,7 +591,7 @@ def mensagem_amazon(ofertas: list[dict]) -> str:
     linhas += ["👉 Como postar:",
                "1. Toque no 🔎 (abre a busca da Amazon já com a sua tag) e abra o produto;",
                "2. Tire um print da página (nome e preço aparecendo) e copie o link do produto;",
-               "3. Coloque print + link no quadro: https://certodrop.netlify.app/quadro.html",
+               "3. Coloque print + link no quadro: https://dropcerto.tech/quadro.html",
                "   (ou mande o print com o link na legenda aqui).",
                f"🔧 Pode copiar o link direto do navegador/app: o robô coloca a sua tag ({tag}) sozinho.",
                "ℹ️ Preços vistos agora: confira na Amazon antes de postar."]

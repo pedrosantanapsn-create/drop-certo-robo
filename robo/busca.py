@@ -42,6 +42,7 @@ Me diga o que você procura e o seu limite de preço, que eu acho as 3 melhores 
 • <code>memória ddr4 16gb até 250</code>
 
 📢 Ofertas todo dia no canal: @DropCerto22
+📱 Canal no WhatsApp: {whatsapp}
 🌐 Site: {site}"""
 
 RODAPE = ("<i>(ANÚNCIO) Links de afiliado: posso ganhar comissão, sem custo extra para você. "
@@ -96,11 +97,11 @@ def responder(mensagem: dict) -> None:
     if not texto:
         return
     if texto.startswith("/") or len(texto) > 120:
-        telegram.enviar_html(chat_id, BOAS_VINDAS.format(site=escape(config.SITE_URL)))
+        telegram.enviar_html(chat_id, BOAS_VINDAS.format(site=escape(config.SITE_URL), whatsapp=escape(config.WHATSAPP_LINK)))
         return
     palavra, teto, requisitos = entender(texto)
     if not palavra or len(palavra) < 3:
-        telegram.enviar_html(chat_id, BOAS_VINDAS.format(site=escape(config.SITE_URL)))
+        telegram.enviar_html(chat_id, BOAS_VINDAS.format(site=escape(config.SITE_URL), whatsapp=escape(config.WHATSAPP_LINK)))
         return
     motivo = _limite(chat_id)
     if motivo:

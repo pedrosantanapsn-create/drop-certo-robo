@@ -2,7 +2,7 @@
 
 Automação de ofertas de afiliado (tecnologia, informática e peças de PC) para o **Drop Certo**:
 canal do Telegram [@DropCerto22](https://t.me/DropCerto22), Instagram **@certodrop**, TikTok **@certo.drop**
-e o site **certodrop.netlify.app**.
+e o site **dropcerto.tech**.
 
 Você manda um link (ou deixa a fila automática escolher) e o robô faz o resto: lê o produto, monta arte e
 vídeo com narração, escreve a legenda com #publi e publica em todos os canais, nos melhores horários.
@@ -85,7 +85,7 @@ No site, o clique registra se a pessoa veio do Instagram, TikTok ou Telegram (li
 | `/relatorio [dias]` `/conferir` | relatório e conferência na hora |
 | `/ml` `/instagram` `/tiktok` `/voz` `/instantaneo` | conferir ligações |
 
-**Quadro de ofertas:** `certodrop.netlify.app/quadro.html` (login do admin) — imagem em cima, link embaixo,
+**Quadro de ofertas:** `dropcerto.tech/quadro.html` (login do admin) — imagem em cima, link embaixo,
 "+" para mais quadros; o robô importa para a fila em até 10 min.
 
 ## 4.1 Ajudante do PC (meli.la de verdade)
