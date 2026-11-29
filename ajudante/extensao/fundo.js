@@ -480,7 +480,11 @@ async function naPaginaGeminiVideo() {
   const v = videos[videos.length - 1];
   const endereco = v ? (v.currentSrc || v.src || (v.querySelector("source") || {}).src || "") : "";
   const respostas = [...document.querySelectorAll("model-response, .model-response-text, message-content")];
-  const ultimo = respostas.length ? (respostas[respostas.length - 1].innerText || "").trim().slice(0, 400) : "";
+  let ultimo = respostas.length ? (respostas[respostas.length - 1].innerText || "").trim().slice(0, 400) : "";
+  if (!ultimo) {                                  // nomes internos mudaram: pega o fim do texto da conversa (a última resposta)
+    const area = document.querySelector("main") || document.body;
+    ultimo = (area.innerText || "").replace(/\s+/g, " ").trim().slice(-400);
+  }
   if (!endereco) return { aguardando: true, texto: ultimo };
   try {
     const r = await fetch(endereco, { credentials: "include" });
@@ -548,9 +552,9 @@ async function videoGemini() {
   }
   const minutos = Math.round((Date.now() - gv.inicio) / 60000);
   if (res.aguardando) {
-    const recusa = /n[ãa]o (posso|consigo|foi poss[íi]vel|[ée] poss[íi]vel)|limite|atingiu|tente novamente|try again|can't|cannot/i.test(res.texto || "")
+    const recusa = /n[ãa]o (posso|consigo|foi poss[íi]vel|[ée] poss[íi]vel)|limite|atingiu|cota|amanh[ãa]|tente novamente|try again|can't|cannot|upgrade/i.test(res.texto || "")
                    && !/gerar o seu v[íi]deo|generating/i.test(res.texto || "");
-    if ((recusa && minutos >= 1) || Date.now() - gv.inicio > GEMINI_LIMITE_MS) {
+    if ((recusa && minutos >= 2) || Date.now() - gv.inicio > GEMINI_LIMITE_MS) {
       await responder(gv.id, { status: "erro", erro: "Gemini não entregou o vídeo em " + minutos + " min. Resposta: " + (res.texto || "(vazia)").slice(0, 300) });
       await fechar();
     } else {
