@@ -50,6 +50,8 @@ def conta() -> dict:
 
 def publicar(video: Path, legenda: str) -> str:
     """Publica o vídeo no TikTok. Devolve o id/status do post no Zernio."""
+    if config.TIKTOK_RODAPE and config.TIKTOK_RODAPE not in legenda:
+        legenda = legenda.rstrip()[:2190 - len(config.TIKTOK_RODAPE)] + "\n\n" + config.TIKTOK_RODAPE
     alvo = conta()
     corpo = {
         "content": legenda[:2200],

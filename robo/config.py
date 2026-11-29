@@ -106,6 +106,10 @@ RASTREAR_CLIQUES = False
 SITE_URL = _env("SITE_URL", "https://dropcerto.tech")
 if "netlify.app" in SITE_URL:            # domínio próprio desde 29/11/2026 (a variável antiga do GitHub pode ter o endereço velho)
     SITE_URL = "https://dropcerto.tech"
+# Linha no fim das legendas do TikTok: lá a bio não aceita link clicável (conta pequena), então a legenda diz onde achar
+# os canais. Nomes pesquisáveis + o endereço curto do site (link comprido não é clicável nem copiável na legenda).
+TIKTOK_RODAPE = _env("TIKTOK_RODAPE", "📲 Ofertas na hora — Telegram: @DropCerto22 · WhatsApp: canal CertoDrop · "
+                                      "os dois links em dropcerto.tech")
 WHATSAPP_LINK = _env("WHATSAPP_LINK", "https://whatsapp.com/channel/0029Vb8wBtz4IBhHQGjEYG46")   # canal do WhatsApp (convite público)
 
 # --- Vídeo "Top 5" (terça, quinta e domingo às 20h; prévia às 19h) ---
