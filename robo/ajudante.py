@@ -55,7 +55,7 @@ def sinal() -> dict | None:
         return None
     quando = datetime.fromisoformat(str(linhas[0]["feito_em"]).replace("Z", "+00:00"))
     dados = linhas[0].get("dados") or {}
-    return {"quando": quando, "precisa_login": bool(dados.get("precisa_login")), "gemini": bool(dados.get("gemini")),
+    return {"quando": quando, "precisa_login": bool(dados.get("precisa_login")), "gemini": bool(dados.get("gemini")), "whatsapp": bool(dados.get("whatsapp")),
             "versao": str(dados.get("versao") or "")}
 
 

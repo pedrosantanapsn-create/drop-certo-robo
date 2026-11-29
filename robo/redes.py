@@ -73,7 +73,7 @@ def _vaga(rede: str, maximo: int, intervalo_h: float) -> bool:
             and time.time() - relatorio.ultimo_post(rede) >= intervalo_h * 3600)
 
 
-def vale_video(produto, fotos: list[Path], nota: int) -> tuple[bool, str]:
+def vale_video(produto, fotos: list[Path], nota: int, ignorar_vaga: bool = False) -> tuple[bool, str]:
     """(faz o vídeo?, motivo quando não faz)."""
     from . import instagram, roteiros, tiktok
     if not fotos:
@@ -83,6 +83,8 @@ def vale_video(produto, fotos: list[Path], nota: int) -> tuple[bool, str]:
     pontos, _ = roteiros._pontuar(produto.nome or "", produto.preco, produto.preco_antigo, True, nota)
     if pontos < config.VIDEO_PONTOS_MINIMOS:
         return False, f"{pontos} pontos para vídeo (mínimo {config.VIDEO_PONTOS_MINIMOS}): fica no canal e no site"
+    if ignorar_vaga:                  # vídeo do Gemini: tem a cota dele, não depende das vagas dos automáticos
+        return True, f"{pontos} pontos para vídeo"
     try:
         vagas = [(instagram.ativo(), "instagram", config.INSTAGRAM_MAX_DIA, config.INSTAGRAM_INTERVALO_H),
                  (tiktok.ativo(), "tiktok", config.TIKTOK_MAX_DIA, config.TIKTOK_INTERVALO_H)]
