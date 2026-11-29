@@ -1,0 +1,17 @@
+name: teste-wa
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import ajudante, whatsapp, geminivideo
+          d = (ajudante._ler({"chave": "eq._batimento", "select": "dados"}) or [{}])[0].get("dados") or {}
+          print(f"::warning::batimento={ {k: d.get(k) for k in ('versao','gemini','whatsapp','precisa_login')} } wa_ligado={whatsapp.ligado()} gemini_disponivel={geminivideo.disponivel()}")
+          PY
