@@ -65,9 +65,9 @@ VIDEO_PONTOS_MINIMOS = int(_env("VIDEO_PONTOS_MINIMOS", "60") or 60)   # só os 
 # e cupom entram a mais, sem descontar do limite.
 WHATSAPP = _env_bool("WHATSAPP", True)
 WHATSAPP_CANAL = _env("WHATSAPP_CANAL", "CertoDrop")
-WHATSAPP_MAX_DIA = int(_env("WHATSAPP_MAX_DIA", "8") or 8)
+WHATSAPP_MAX_DIA = int(_env("WHATSAPP_MAX_DIA", "20") or 20)   # era 8; aumentado a pedido em 29/11/2026
 WHATSAPP_PONTOS = int(_env("WHATSAPP_PONTOS", "60") or 60)                 # mínimo para entrar nas 8 do dia
-WHATSAPP_INTERVALO_MIN = int(_env("WHATSAPP_INTERVALO_MIN", "60") or 60)   # entre as ofertas normais
+WHATSAPP_INTERVALO_MIN = int(_env("WHATSAPP_INTERVALO_MIN", "30") or 30)   # entre as ofertas normais
 WHATSAPP_EXCEPCIONAL_PONTOS = int(_env("WHATSAPP_EXCEPCIONAL_PONTOS", "85") or 85)
 WHATSAPP_EXCEPCIONAL_DESCONTO = int(_env("WHATSAPP_EXCEPCIONAL_DESCONTO", "40") or 40)
 WHATSAPP_FOLGA_MIN = int(_env("WHATSAPP_FOLGA_MIN", "10") or 10)           # mínimo entre quaisquer duas mensagens
