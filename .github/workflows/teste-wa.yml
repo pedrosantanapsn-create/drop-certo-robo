@@ -1,0 +1,20 @@
+name: teste-wa
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import ajudante, supabase
+          d = (ajudante._ler({"chave": "eq._batimento", "select": "dados,feito_em"}) or [{}])[0]
+          print(f"::warning::batimento {str(d.get('feito_em'))[11:16]} versao={(d.get('dados') or {}).get('versao')} | whatsapp_dia=" + str((supabase.ler_config('whatsapp_dia') or {}).get('valor')))
+          for loja in ("whatsapp", "video_gemini"):
+              linhas = ajudante._ler({"loja": f"eq.{loja}", "select": "status,erro,criado_em,feito_em", "order": "criado_em.desc", "limit": "6"})
+              print(f"::warning::{loja}: " + (" | ".join(f"{l['status']} criado {str(l['criado_em'])[11:16]} feito {str(l.get('feito_em') or '')[11:16]} {str(l.get('erro') or '')[:230]}" for l in linhas) or "nenhum"))
+          PY
