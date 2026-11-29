@@ -628,6 +628,12 @@ async function naPaginaWhatsApp(canal, texto, dataUrl, enviar) {
   if (pronto === "qr") return { login: true, erro: "o WhatsApp pediu o QR code: conecte o celular neste navegador (web.whatsapp.com)", etapa: "login" };
   if (!pronto) return { erro: "o WhatsApp Web não terminou de carregar", etapa: "carregar" };
 
+  // 0b) sobrou uma prévia aberta de uma tentativa anterior? recarrega a página para começar limpo
+  if ([...document.querySelectorAll('#main [contenteditable="true"], [contenteditable="true"]')].filter(visivel)
+        .some((e) => !e.closest("#main footer") && !e.closest("#side") && !e.closest("#pane-side") && e.closest("#main, [role='dialog'], #app") && /legenda|caption/i.test((e.getAttribute("aria-label") || "") + (e.getAttribute("aria-placeholder") || "") + (e.getAttribute("data-placeholder") || "")))) {
+    return { recarregar: true, erro: "havia uma prévia aberta", etapa: "limpeza" };
+  }
+
   // 1) aba Canais
   const titulo = () => [...document.querySelectorAll("header h1, header [role='heading'], h1")].filter(visivel).some((h) => /^(canais|channels)$/i.test((h.innerText || "").trim()));
   if (!titulo()) {
@@ -690,13 +696,27 @@ async function naPaginaWhatsApp(canal, texto, dataUrl, enviar) {
   if (!enviar) return { ok: true, preparado: true };
 
   // 6) enviar
-  const botaoEnviar = () => [...document.querySelectorAll('[aria-label="Enviar"], [aria-label="Send"], [data-icon="send"], [data-icon="wds-ic-send-filled"], [data-icon*="send"]')]
-    .filter(visivel).map((e) => e.closest("button, [role='button']") || e).pop();
+  // O botão verde redondo. O WhatsApp muda os nomes internos com frequência, então procura de quatro jeitos:
+  // pelo rótulo, pelo ícone, pela cor/forma (verde, redondo, embaixo à direita) e, por fim, Enter na legenda.
+  const candidatos = () => [...document.querySelectorAll("button, [role='button']")].filter(visivel);
+  const porRotulo = () => candidatos().filter((b) => /^(enviar|send)\b/i.test((b.getAttribute("aria-label") || b.getAttribute("title") || "").trim())).pop();
+  const porIcone = () => [...document.querySelectorAll('[data-icon*="send" i], svg title')].filter((e) => e.tagName.toLowerCase() !== "title" || /send/i.test(e.textContent || ""))
+    .map((e) => e.closest("button, [role='button']")).filter((b) => b && visivel(b)).pop();
+  const porCor = () => candidatos().filter((b) => {
+    const r = b.getBoundingClientRect(), c = getComputedStyle(b).backgroundColor.match(/\d+/g) || [];
+    const [vr, vg, vb] = c.map(Number);
+    return r.width >= 36 && r.width <= 90 && Math.abs(r.width - r.height) < 8 && vg > 130 && vg > vr + 40 && vg > vb + 20 && r.top > innerHeight * 0.55;
+  }).sort((x, y) => (x.getBoundingClientRect().left + x.getBoundingClientRect().top) - (y.getBoundingClientRect().left + y.getBoundingClientRect().top)).pop();
+  const botaoEnviar = () => porRotulo() || porIcone() || porCor();
+  const saiu = () => !document.body.contains(ondeEscrever) || !(ondeEscrever.innerText || "").trim();
   const b = await ate(botaoEnviar, 10000);
-  if (!b) return { erro: "o botão de enviar não apareceu", etapa: "enviar" };
-  clicar(b);
-  const foi = await ate(() => !document.body.contains(ondeEscrever) || !(ondeEscrever.innerText || "").trim(), 20000);
-  if (!foi) return { erro: "cliquei em enviar mas a mensagem não saiu", etapa: "enviar" };
+  if (b) { clicar(b); await esperar(1500); }
+  if (!saiu()) {                                   // Enter na legenda, como no teclado
+    ondeEscrever.focus();
+    for (const t of ["keydown", "keypress", "keyup"]) ondeEscrever.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  }
+  const foi = await ate(saiu, 20000);
+  if (!foi) return { erro: (b ? "cliquei no botão de enviar" : "não achei o botão de enviar") + " e o Enter também não mandou a mensagem", etapa: "enviar" };
   await esperar(2500);
   return { ok: true };
 }
@@ -711,8 +731,19 @@ async function publicarWhatsApp(canal, texto, imagem, enviar) {
   if (aba) { await chrome.tabs.update(aba.id, { active: true }); }
   else { aba = await chrome.tabs.create({ url: WHATSAPP, active: true }); await esperarCarregar(aba.id, 60000); await dormir(5000); }
   try {
-    const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaWhatsApp, args: [canal, texto, dataUrl, !!enviar] });
-    return (r && r.result) || { erro: "o WhatsApp Web não respondeu" };
+    const rodar = async () => {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaWhatsApp, args: [canal, texto, dataUrl, !!enviar] });
+      return (r && r.result) || { erro: "o WhatsApp Web não respondeu" };
+    };
+    let res = await rodar();
+    if (res.recarregar) {                           // sobra de tentativa anterior: recarrega e tenta uma vez
+      await chrome.tabs.reload(aba.id);
+      await esperarCarregar(aba.id, 60000);
+      await dormir(6000);
+      res = await rodar();
+    }
+    if (enviar && !res.ok && res.etapa === "enviar") { try { await chrome.tabs.reload(aba.id); } catch (_) { /* segue */ } }   // não deixa rascunho preso
+    return res;
   } catch (e) { return { erro: String(e).slice(0, 160) }; }
   // a aba do WhatsApp fica aberta de propósito: abrir de novo a cada mensagem chama atenção e demora
 }
