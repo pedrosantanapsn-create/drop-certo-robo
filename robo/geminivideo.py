@@ -31,7 +31,7 @@ def _dia() -> dict:
         d = json.loads((supabase.ler_config(CHAVE_DIA) or {}).get("valor") or "{}")
     except ValueError:
         d = {}
-    return d if d.get("dia") == _hoje() else {"dia": _hoje(), "n": 0}
+    return d if d.get("dia") == _hoje() else {"dia": _hoje(), "n": 0, "ultimo": 0}
 
 
 def disponivel() -> bool:
@@ -41,7 +41,10 @@ def disponivel() -> bool:
             return False
         if not (ajudante.sinal() or {}).get("gemini"):       # o teste do Gemini ainda não passou no navegador do ajudante
             return False
-        if _dia()["n"] >= config.GEMINI_VIDEOS_DIA:
+        dia = _dia()
+        if dia["n"] >= config.GEMINI_VIDEOS_DIA:
+            return False
+        if time.time() - float(dia.get("ultimo") or 0) < config.GEMINI_INTERVALO_H * 3600:
             return False
         return not ajudante._ler({"status": "eq.pendente", "loja": f"eq.{LOJA}", "select": "id", "limit": "1"})
     except Exception as erro:  # noqa: BLE001
@@ -60,6 +63,7 @@ def pedir(produto, foto: Path, legenda: str) -> bool:
                              "legenda": legenda}, loja=LOJA)
     if criado:
         dia["n"] += 1
+        dia["ultimo"] = int(time.time())
         supabase.gravar_config(CHAVE_DIA, json.dumps(dia))
     return criado
 
