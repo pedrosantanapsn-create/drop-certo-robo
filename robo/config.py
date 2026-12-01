@@ -74,8 +74,8 @@ WHATSAPP_FOLGA_MIN = int(_env("WHATSAPP_FOLGA_MIN", "10") or 10)           # mí
 
 # Vídeo feito pelo Gemini (assinatura da conta do projeto) através do ajudante do servidor
 GEMINI_VIDEO = _env_bool("GEMINI_VIDEO", True)
-GEMINI_VIDEOS_DIA = min(int(_env("GEMINI_VIDEOS_DIA", "2") or 2), 3)     # o plano dá 3 por dia; 2 automáticos, sobra 1 para a dona
-GEMINI_INTERVALO_H = float(_env("GEMINI_INTERVALO_H", "4") or 4)       # horas entre os vídeos do dia (não saem colados)
+GEMINI_VIDEOS_DIA = min(int(_env("GEMINI_VIDEOS_DIA", "3") or 3), 3)     # o plano dá 3 por dia; a pedido (01/12/2026) o robô usa os 3
+GEMINI_INTERVALO_H = float(_env("GEMINI_INTERVALO_H", "3") or 3)       # horas entre os vídeos do dia (não saem colados)
 GEMINI_SKILL = _env("GEMINI_SKILL", "criador-videos-drop-certo-v6")
 GEMINI_PROMPT = _env("GEMINI_PROMPT", "faca em video. Produto: {nome}. Preço: {preco}.")
 ACHADO_NUMERO = _env_bool("ACHADO_NUMERO", True)   # "Achado nº X" no vídeo e no site
