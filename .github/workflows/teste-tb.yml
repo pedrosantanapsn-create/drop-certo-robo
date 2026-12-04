@@ -1,0 +1,24 @@
+name: teste-tb
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          import requests, os
+          from robo import supabase, ajudante
+          h = supabase._cabecalhos()
+          u = os.environ["SUPABASE_URL"] + "/rest/v1/produtos"
+          r = requests.get(u, headers=h, params={"select": "nome,link,criado_em", "link": "ilike.*terabyte*", "order": "criado_em.desc", "limit": "6"}, timeout=30).json()
+          print(f"::warning::terabyte no site: {len(r)} recentes")
+          for p in r[:6]:
+              print(f"::warning::{str(p.get('criado_em'))[:16]} {str(p.get('nome'))[:40]} | {str(p.get('link'))[-70:]}")
+          linhas = ajudante._ler({"loja": "eq.busca_terabyte", "select": "status,erro,criado_em", "order": "criado_em.desc", "limit": "5"})
+          print("::warning::buscas terabyte: " + " | ".join(f"{l['status']} {str(l['criado_em'])[5:16]} {str(l.get('erro') or '')[:80]}" for l in linhas))
+          PY
