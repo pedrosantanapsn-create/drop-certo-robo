@@ -329,8 +329,8 @@ def _meu_link(link: str) -> tuple[str, str]:
             params["tag"] = config.AMAZON_TAG
             return loja, urlunparse(partes._replace(query=urlencode(params)))
         if loja == "Terabyte":
-            params["p"], params["tag"] = config.TERABYTE_PARCEIRO, config.TERABYTE_TAG
-            return loja, urlunparse(partes._replace(query=urlencode(params)))
+            from . import terabyte
+            return loja, terabyte.limpo(destino)
         if loja == "Shopee" and shopee.ativo():
             return loja, shopee.link_afiliado(destino, "cupom")
         if loja == "KaBuM" and awin.ativo():
