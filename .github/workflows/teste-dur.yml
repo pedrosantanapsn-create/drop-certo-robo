@@ -1,0 +1,28 @@
+name: teste-dur
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - run: |
+          sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q requests
+          python - <<'PY'
+          import os, requests, subprocess
+          u, k = os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
+          h = {"apikey": k, "Authorization": f"Bearer {k}"}
+          r = requests.post(f"{u}/storage/v1/object/list/produtos", headers=h, json={"prefix": "posts", "limit": 1000, "sortBy": {"column": "created_at", "order": "desc"}}, timeout=60)
+          dados = r.json()
+          if not isinstance(dados, list):
+              print(f"::warning::lista: {r.status_code} {str(dados)[:200]}"); raise SystemExit
+          vids = [o for o in dados if str(o.get("name","")).endswith(".mp4")][:14]
+          linhas = []
+          for o in vids:
+              url = f"{u}/storage/v1/object/public/produtos/posts/{o['name']}"
+              d = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",url],capture_output=True,text=True).stdout.strip()
+              linhas.append(f"{str(o.get('created_at'))[5:16]} {o['name'].split('_',1)[-1][:14]} {float(d or 0):.1f}s")
+          print(f"::warning::{len(dados)} arquivos, {len(vids)} vídeos: " + " | ".join(linhas))
+          PY
