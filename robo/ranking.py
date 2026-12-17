@@ -35,7 +35,7 @@ CHAVE_PROXIMO = "ranking_proximo"
 CHAVE_HISTORICO = "ranking_historico"
 HORA_PREVIA, HORA_POST = 19, 20
 # Todo dia desde 17/12/2026 (o Top 5 foi o formato que mais rendeu: 756 visualizações contra ~100 dos outros)
-DIAS = {0: "audio", 1: "perifericos", 2: "pc", 3: "audio", 4: "perifericos", 5: "pc", 6: "audio"}
+DIAS = {0: "casa", 1: "perifericos", 2: "cuidados", 3: "pc", 4: "utilidades", 5: "audio", 6: "casa"}
 NOMES_DIA = {0: "segunda", 1: "terça", 2: "quarta", 3: "quinta", 4: "sexta", 5: "sábado", 6: "domingo"}
 SEMANAS_SEM_REPETIR = 4
 
@@ -50,7 +50,26 @@ CATEGORIAS = {
     "audio": [("fone bluetooth", "fones bluetooth", 100), ("smartwatch", "smartwatches", 250),
               ("caixa de som bluetooth", "caixas de som bluetooth", 200), ("carregador turbo", "carregadores turbo", 80),
               ("power bank", "power banks", 150), ("fone gamer bluetooth", "fones gamer sem fio", 200)],
+    # Fora da informática (pedido em 17/12/2026): casa, cuidados pessoais e utilidades
+    "casa": [("air fryer", "air fryers", 450), ("aspirador robo", "aspiradores robô", 1200),
+             ("cafeteira eletrica", "cafeteiras elétricas", 300), ("liquidificador", "liquidificadores", 300),
+             ("mop giratorio", "mops giratórios", 150), ("ventilador", "ventiladores", 300)],
+    "cuidados": [("secador de cabelo", "secadores de cabelo", 300), ("prancha alisadora", "pranchas alisadoras", 250),
+                 ("barbeador eletrico", "barbeadores elétricos", 250), ("escova dental eletrica", "escovas dentais elétricas", 250),
+                 ("balanca digital corporal", "balanças digitais", 120), ("massageador eletrico", "massageadores", 250)],
+    "utilidades": [("garrafa termica", "garrafas térmicas", 150), ("mochila notebook", "mochilas para notebook", 250),
+                   ("lampada inteligente", "lâmpadas inteligentes", 100), ("camera de seguranca wifi", "câmeras Wi-Fi", 250),
+                   ("luminaria de mesa", "luminárias de mesa", 150), ("organizador de gaveta", "organizadores", 100)],
 }
+GRUPOS_TECNOLOGIA = {"perifericos", "pc", "audio"}
+
+
+def _e_tecnologia(palavra: str) -> bool:
+    """Busca de informática? (só nelas vale o filtro que tira cozinha/ferramentas)"""
+    for grupo, opcoes in CATEGORIAS.items():
+        if any(o[0] == palavra for o in opcoes):
+            return grupo in GRUPOS_TECNOLOGIA
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -131,12 +150,13 @@ def buscar_produtos(palavra: str, teto: float | None, quantos: int = 5) -> list[
                 nome = str(n.get("productName") or "")
                 if not preco or (teto and preco > teto) or preco < _piso(teto) or nota < 4.5 or vendas < 50:
                     continue
-                if sugestoes.RE_NAO_PC.search(nome) or not _e_do_tipo(nome, palavra):
+                if (_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome)) or not _e_do_tipo(nome, palavra):
                     continue
                 candidatos.append({"nome": nome, "preco": preco, "nota": nota, "vendas": vendas,
                                    "link": n.get("productLink") or n.get("offerLink"), "imagem": n.get("imageUrl"),
                                    "loja": "Shopee", "_nota": nota * 20 + math.log10(vendas + 1) * 8})
     candidatos.sort(key=lambda c: -c["_nota"])
+    candidatos = _conferir_com_ia(palavra, candidatos[:20]) + candidatos[20:]
     escolhidos: list[dict] = []
     for c in candidatos:
         if any(_parecidos(c["nome"], e["nome"]) for e in escolhidos):
@@ -201,13 +221,15 @@ TIPOS = {
     "mouse": r"mouse", "teclado": r"teclado|keyboard", "ssd": r"\bssd\b",
     "memoria": r"mem[oó]ria|ram\b", "monitor": r"monitor", "webcam": r"webcam|c[aâ]mera",
     "controle": r"controle|gamepad|joystick", "caixa": r"caixa de som|speaker",
+    "dental": r"dental|dente", "wifi": r"wi-?fi|wireless|sem fio|inteligente", "termica": r"termica|termico",
+    "notebook": r"notebook|laptop", "eletrica": r"eletric[ao]", "eletrico": r"eletric[ao]",
 }
 
 
 RE_ACESSORIO = re.compile(r"\badaptador|\bcabo\b|\bcapa\b|\bcase\b|suporte|almofada|espuma|dissipador|"
                           r"protetor|pel[ií]cula|\bkit \d+ adaptador|transmissor|reposi[cç][aã]o|"
                           r"case|gaveta|cooler para ssd|heatsink|receptor avulso|pulseira|bracelete|correia|"
-                          r"carregador (?:magn[eé]tico )?para|capinha|\bkit \d+ pulseiras", re.I)
+                          r"carregador (?:magn[eé]tico )?para|capinha|\bkit \d+ pulseiras|\brefil|\breposicao|cabeca de reposi", re.I)
 # "… para Apple Watch", "… para smartwatch": é peça/acessório PARA o produto, não o produto
 RE_PARA_O_PRODUTO = re.compile(r"\bpara (?:o |a |os |as )?(?:seu |sua )?(?:apple watch|smartwatch|rel[oó]gio|"
                                r"celular|iphone|galaxy|fone|headset|controle|notebook|monitor|mouse|teclado|ps5|xbox)",
@@ -220,9 +242,14 @@ def _piso(teto: float | None) -> float:
     return (teto or 0) * 0.15
 
 
+def _sem_acento(texto: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn")
+
+
 def _e_do_tipo(nome: str, palavra: str) -> bool:
     """O anúncio é do produto pedido? (evita 'adaptador dongle' numa busca de fone)"""
-    nome = (nome or "").lower()
+    nome, palavra = _sem_acento((nome or "").lower()), _sem_acento(palavra or "")
     inicio = " ".join(nome.split()[:6])          # o "tipo" do anúncio vem nas primeiras palavras
     if RE_ACESSORIO.search(inicio) and not RE_ACESSORIO.search(palavra):
         return False
@@ -296,7 +323,8 @@ def buscar_custo(palavra: str, teto: float | None, requisitos: list[str], quanto
                     if n.get("itemId") in vistos or not preco or (teto and preco > teto) or preco < _piso(teto):
                         continue
                     vistos.add(n.get("itemId"))
-                    if (nota < 4.3 or vendas < 15 or sugestoes.RE_NAO_PC.search(nome) or _varias_versoes(nome)
+                    if (nota < 4.3 or vendas < 15 or (_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome))
+                            or _varias_versoes(nome)
                             or not _atende(nome, requisitos) or not _e_do_tipo(nome, palavra)):
                         continue
                     candidatos.append({"nome": nome, "preco": preco, "nota": nota, "vendas": vendas, "ficha": nome,
@@ -350,12 +378,35 @@ def buscar_custo(palavra: str, teto: float | None, requisitos: list[str], quanto
     return escolhidos
 
 
+def _conferir_com_ia(palavra: str, cands: list[dict]) -> list[dict]:
+    """Gemini confere se cada anúncio É o produto do ranking (tira pulseira em 'smartwatch', peça, brinquedo, kit
+    estranho). Mantém a ordem (nota e vendas reais). Se o Gemini falhar, fica a lista como veio."""
+    if not cands:
+        return cands
+    lista = [{"i": i, "nome": c["nome"][:140], "preco": c["preco"]} for i, c in enumerate(cands)]
+    prompt = (f"Ranking de '{palavra}'. Para cada anúncio abaixo, diga se ele É de fato um(a) {palavra} completo(a), "
+              "do jeito que um comprador entende. NÃO é: acessório ou peça para o produto (pulseira, capa, película, "
+              "suporte, carregador, refil), brinquedo ou versão infantil (se não foi pedido), kit de outra coisa, "
+              "anúncio enganoso ou de outra categoria. Use só o nome e o preço.\n"
+              'Responda só JSON com os números que SÃO o produto: {"sao": [0, 2, 3]}\n' + json.dumps(lista, ensure_ascii=False))
+    try:
+        dados, _ = gemini.chamar([{"text": prompt}], temperatura=0.0)
+        resposta = json.loads(re.sub(r"^```(?:json)?|```$", "", gemini.texto(dados).strip(), flags=re.M))
+        bons = {int(i) for i in (resposta.get("sao") if isinstance(resposta, dict) else resposta) or []}
+        filtrados = [c for i, c in enumerate(cands) if i in bons]
+        print(f"Top 5 '{palavra}': a IA tirou {len(cands) - len(filtrados)} de {len(cands)} anúncios")
+        return filtrados if len(filtrados) >= 3 else cands     # resposta estranha: não esvazia o ranking
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Top 5 (conferência Gemini): {str(erro)[:150]}")
+        return cands
+
+
 def _avaliar_custo(palavra, requisitos, teto, cands: list[dict], quantos: int) -> list[dict]:
     """Gemini compara ficha × preço × nota. Sem Gemini: fórmula simples (nota e vendas por real)."""
     lista = [{"i": i, "nome": c["nome"][:140], "preco": c["preco"], "nota": c["nota"], "vendas": c["vendas"],
               "ficha": (c["ficha"] or "")[:500]} for i, c in enumerate(cands)]
     prompt = (
-        f"Você é um analista de custo-benefício de tecnologia. Produto procurado: {palavra}"
+        f"Você é um analista de custo-benefício de produtos. Produto procurado: {palavra}"
         + (f" com {', '.join(requisitos)}" if requisitos else "") + (f", até R$ {int(teto)}" if teto else "")
         + ".\nCompare os candidatos abaixo usando SOMENTE os dados informados (nome, ficha, preço, nota e vendas). "
         "Custo-benefício = o que o produto entrega (recursos, bateria, conexões, capacidade, potência) pelo preço, "
@@ -479,7 +530,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         linhas_lista = [f"{p}. {curtos[p - 1]} — {formatar_preco(itens[p - 1]['preco'])}"
                         + (f" ({itens[p - 1]['motivo']})" if itens[p - 1].get("motivo") else "")
                         for p in range(1, len(itens) + 1)]
-        hashtags = "#top5 #achadinhos #tecnologia #custobeneficio #oferta"
+        hashtags = ("#top5 #achadinhos #tecnologia #custobeneficio #oferta" if _e_tecnologia(palavra)
+                    else "#top5 #achadinhos #casa #custobeneficio #oferta")
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
                                    *linhas_lista, "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
                                    "", config.AVISO_LEGAL, hashtags])
