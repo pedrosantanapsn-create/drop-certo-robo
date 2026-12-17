@@ -1,0 +1,22 @@
+name: teste-wa
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import ajudante, supabase, whatsapp
+          d = (ajudante._ler({"chave": "eq._batimento", "select": "dados,feito_em"}) or [{}])[0]
+          print(f"::warning::batimento {d.get('feito_em')} dados={d.get('dados')} ligado={ajudante.ligado()} wa_ligado={whatsapp.ligado()}")
+          print("::warning::whatsapp_dia=" + str((supabase.ler_config('whatsapp_dia') or {}).get('valor')))
+          linhas = ajudante._ler({"loja": "eq.whatsapp", "select": "status,erro,criado_em,feito_em", "order": "criado_em.desc", "limit": "10"})
+          print("::warning::whatsapp: " + " | ".join(f"{l['status']} {str(l['criado_em'])[5:16]} {str(l.get('erro') or '')[:120]}" for l in linhas))
+          outros = ajudante._ler({"loja": "neq._sistema", "select": "loja,status,erro,criado_em", "order": "criado_em.desc", "limit": "8"})
+          print("::warning::ultimos pedidos: " + " | ".join(f"{l['loja']} {l['status']} {str(l['criado_em'])[5:16]} {str(l.get('erro') or '')[:60]}" for l in outros))
+          PY
