@@ -1577,6 +1577,13 @@ def main() -> None:
             cuponslojas.pedir_se_for_hora()
         except Exception as erro:  # noqa: BLE001
             print("Cupons das lojas:", erro, file=sys.stderr)
+        try:
+            from robo import paginas
+            feitas = paginas.se_for_hora(lambda texto: telegram.enviar_texto(config.ADMIN_CHAT_ID, texto))
+            if feitas:
+                print(f"Páginas de criadores: {feitas} ideia(s) na fila.")
+        except Exception as erro:  # noqa: BLE001
+            print("Páginas de criadores:", erro, file=sys.stderr)
         return
 
     if args.teste:

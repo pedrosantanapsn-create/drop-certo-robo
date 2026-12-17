@@ -78,6 +78,10 @@ GEMINI_VIDEOS_DIA = min(int(_env("GEMINI_VIDEOS_DIA", "3") or 3), 3)     # o pla
 GEMINI_INTERVALO_H = float(_env("GEMINI_INTERVALO_H", "3") or 3)       # horas entre os vídeos do dia (não saem colados)
 GEMINI_SKILL = _env("GEMINI_SKILL", "criador-videos-drop-certo-v6")
 GEMINI_PROMPT = _env("GEMINI_PROMPT", "faca em video. Produto: {nome}. Preço: {preco}.")
+# Páginas de links de outros criadores usadas só como IDEIA de produto (o produto é procurado na Shopee com o seu link)
+PAGINAS_FONTE = [u.strip() for u in _env("PAGINAS_FONTE", "https://eusoubarone.link/yt").split(",") if u.strip()]
+PAGINAS_HORAS = float(_env("PAGINAS_HORAS", "2") or 2)
+PAGINAS_MAX_DIA = int(_env("PAGINAS_MAX_DIA", "12") or 12)
 ACHADO_NUMERO = _env_bool("ACHADO_NUMERO", True)   # "Achado nº X" no vídeo e no site
 VIDEO_REPETIR_DIAS = int(_env("VIDEO_REPETIR_DIAS", "7") or 7)         # mesmo produto: 1 vídeo por semana
 # Instagram pelo Zernio (se o Instagram estiver conectado lá; senão usa o Make)

@@ -1,0 +1,24 @@
+name: teste-pg
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
+      SHOPEE_SECRET: ${{ secrets.SHOPEE_SECRET }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import paginas
+          itens = paginas.ler_pagina("https://eusoubarone.link/yt")
+          print(f"::warning::{len(itens)} itens; primeiros: {itens[:6]}")
+          linhas = []
+          for n, ideia in itens[:9]:
+              a = paginas.melhor_na_shopee(ideia)
+              linhas.append(f"{ideia} => " + (f"{a['productName'][:55]} R${a.get('priceMin')} ★{a.get('ratingStar')} {a.get('sales')}v" if a else "nada"))
+          print("::warning::" + " || ".join(linhas))
+          PY
