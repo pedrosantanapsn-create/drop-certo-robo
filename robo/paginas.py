@@ -54,7 +54,16 @@ def melhor_na_shopee(ideia: str) -> dict | None:
     if not chave:
         return None
     melhores = []
-    for n in shopee.buscar(ideia, shopee.ORDEM_MAIS_VENDIDOS, 30):
+    nos = []
+    for termo in dict.fromkeys([ideia, " ".join(ideia.split()[:2])]):   # nome inteiro; se não vier nada, as 2 primeiras palavras
+        try:
+            nos = shopee.buscar(termo, shopee.ORDEM_MAIS_VENDIDOS, 20)
+        except RuntimeError as erro:                                    # a busca da Shopee é instável
+            print(f"Shopee ({termo}): {str(erro)[:80]}")
+            nos = []
+        if nos:
+            break
+    for n in nos:
         nome = str(n.get("productName") or "")
         try:
             nota, vendas = float(n.get("ratingStar") or 0), int(float(n.get("sales") or 0))
