@@ -7,7 +7,7 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
-      SHOPEE_SECRET: ${{ secrets.SHOPEE_SECRET }}
+      SHOPEE_APP_SECRET: ${{ secrets.SHOPEE_APP_SECRET }}
     steps:
       - uses: actions/checkout@v6
       - run: |
