@@ -1,4 +1,4 @@
-"""Vídeos "Top 5" (ranking) — terça, quinta e domingo às 20h.
+"""Vídeos "Top 5" (ranking) — todo dia às 20h.
 
 • 19h: o robô escolhe a categoria do dia (gira e não repete por 4 semanas), busca
   os produtos nas APIs (Shopee: nota e vendas; Mercado Livre: mais vendidos) e
@@ -34,8 +34,9 @@ CHAVE_ESTADO = "ranking_estado"
 CHAVE_PROXIMO = "ranking_proximo"
 CHAVE_HISTORICO = "ranking_historico"
 HORA_PREVIA, HORA_POST = 19, 20
-DIAS = {1: "perifericos", 3: "pc", 6: "audio"}       # terça, quinta, domingo
-NOMES_DIA = {1: "terça", 3: "quinta", 6: "domingo"}
+# Todo dia desde 17/12/2026 (o Top 5 foi o formato que mais rendeu: 756 visualizações contra ~100 dos outros)
+DIAS = {0: "audio", 1: "perifericos", 2: "pc", 3: "audio", 4: "perifericos", 5: "pc", 6: "audio"}
+NOMES_DIA = {0: "segunda", 1: "terça", 2: "quarta", 3: "quinta", 4: "sexta", 5: "sábado", 6: "domingo"}
 SEMANAS_SEM_REPETIR = 4
 
 # (palavra de busca, nome no título, teto de preço ou None)
