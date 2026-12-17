@@ -128,9 +128,9 @@ def buscar_produtos(palavra: str, teto: float | None, quantos: int = 5) -> list[
                 nota = sugestoes._num(n.get("ratingStar"))
                 vendas = int(sugestoes._num(n.get("sales")))
                 nome = str(n.get("productName") or "")
-                if not preco or (teto and preco > teto) or nota < 4.5 or vendas < 50:
+                if not preco or (teto and preco > teto) or preco < _piso(teto) or nota < 4.5 or vendas < 50:
                     continue
-                if sugestoes.RE_NAO_PC.search(nome):
+                if sugestoes.RE_NAO_PC.search(nome) or not _e_do_tipo(nome, palavra):
                     continue
                 candidatos.append({"nome": nome, "preco": preco, "nota": nota, "vendas": vendas,
                                    "link": n.get("productLink") or n.get("offerLink"), "imagem": n.get("imageUrl"),
@@ -152,7 +152,7 @@ def buscar_produtos(palavra: str, teto: float | None, quantos: int = 5) -> list[
     if len(escolhidos) < quantos and mercadolivre.ativo() and config.ML_NOS_RANKINGS:
         try:
             for n in sugestoes.buscar_ml([palavra], quantas=quantos * 2):
-                if teto and n["preco"] > teto:
+                if (teto and n["preco"] > teto) or n["preco"] < _piso(teto) or not _e_do_tipo(n["nome"], palavra):
                     continue
                 if any(_parecidos(n["nome"], e["nome"]) for e in escolhidos):
                     continue
@@ -205,7 +205,18 @@ TIPOS = {
 
 RE_ACESSORIO = re.compile(r"\badaptador|\bcabo\b|\bcapa\b|\bcase\b|suporte|almofada|espuma|dissipador|"
                           r"protetor|pel[ií]cula|\bkit \d+ adaptador|transmissor|reposi[cç][aã]o|"
-                          r"case|gaveta|cooler para ssd|heatsink|receptor avulso", re.I)
+                          r"case|gaveta|cooler para ssd|heatsink|receptor avulso|pulseira|bracelete|correia|"
+                          r"carregador (?:magn[eé]tico )?para|capinha|\bkit \d+ pulseiras", re.I)
+# "… para Apple Watch", "… para smartwatch": é peça/acessório PARA o produto, não o produto
+RE_PARA_O_PRODUTO = re.compile(r"\bpara (?:o |a |os |as )?(?:seu |sua )?(?:apple watch|smartwatch|rel[oó]gio|"
+                               r"celular|iphone|galaxy|fone|headset|controle|notebook|monitor|mouse|teclado|ps5|xbox)",
+                               re.I)
+RE_INFANTIL_BARATO = re.compile(r"infantil|crian[cç]a|kids\b|brinquedo", re.I)
+
+
+def _piso(teto: float | None) -> float:
+    """Preço mínimo do ranking: abaixo de 15% do teto quase sempre é acessório, brinquedo ou anúncio enganoso."""
+    return (teto or 0) * 0.15
 
 
 def _e_do_tipo(nome: str, palavra: str) -> bool:
@@ -213,6 +224,10 @@ def _e_do_tipo(nome: str, palavra: str) -> bool:
     nome = (nome or "").lower()
     inicio = " ".join(nome.split()[:6])          # o "tipo" do anúncio vem nas primeiras palavras
     if RE_ACESSORIO.search(inicio) and not RE_ACESSORIO.search(palavra):
+        return False
+    if RE_PARA_O_PRODUTO.search(nome) and not RE_ACESSORIO.search(palavra):
+        return False
+    if RE_INFANTIL_BARATO.search(nome) and not RE_INFANTIL_BARATO.search(palavra):
         return False
     for tok in re.findall(r"[a-zà-ú0-9]{3,}", palavra.lower()):
         padrao = TIPOS.get(tok, re.escape(tok).replace("e", "[eé]") if tok.isalpha() else re.escape(tok))
@@ -277,7 +292,7 @@ def buscar_custo(palavra: str, teto: float | None, requisitos: list[str], quanto
                     preco = sugestoes._num(n.get("priceMin"), None)
                     nota = sugestoes._num(n.get("ratingStar"))
                     vendas = int(sugestoes._num(n.get("sales")))
-                    if n.get("itemId") in vistos or not preco or (teto and preco > teto):
+                    if n.get("itemId") in vistos or not preco or (teto and preco > teto) or preco < _piso(teto):
                         continue
                     vistos.add(n.get("itemId"))
                     if (nota < 4.3 or vendas < 15 or sugestoes.RE_NAO_PC.search(nome) or _varias_versoes(nome)
