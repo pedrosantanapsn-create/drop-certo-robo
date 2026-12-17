@@ -253,7 +253,9 @@ def _e_do_tipo(nome: str, palavra: str) -> bool:
     inicio = " ".join(nome.split()[:6])          # o "tipo" do anúncio vem nas primeiras palavras
     if RE_ACESSORIO.search(inicio) and not RE_ACESSORIO.search(palavra):
         return False
-    if RE_PARA_O_PRODUTO.search(nome) and not RE_ACESSORIO.search(palavra):
+    primeira = (palavra.split() or [""])[0]
+    if (RE_PARA_O_PRODUTO.search(nome) and not RE_ACESSORIO.search(palavra)
+            and primeira not in nome.split()[:2]):            # "Mochila para notebook" é mochila; "Pulseira para smartwatch" não é smartwatch
         return False
     if RE_INFANTIL_BARATO.search(nome) and not RE_INFANTIL_BARATO.search(palavra):
         return False
