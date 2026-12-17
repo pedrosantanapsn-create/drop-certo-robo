@@ -34,10 +34,24 @@ def _dia() -> dict:
     return d if d.get("dia") == _hoje() else {"dia": _hoje(), "n": 0, "ultimo": 0}
 
 
+def pausar(horas: float) -> None:
+    """Sem assinatura (o Gemini pede upgrade): para de pedir por um tempo, e os vídeos automáticos voltam."""
+    supabase.gravar_config("gemini_pausado_ate", str(int(time.time() + horas * 3600)))
+
+
+def pausado() -> bool:
+    try:
+        return time.time() < float((supabase.ler_config("gemini_pausado_ate") or {}).get("valor") or 0)
+    except (TypeError, ValueError):
+        return False
+
+
 def disponivel() -> bool:
     """Dá para pedir um vídeo ao Gemini agora? (ligado, ajudante vivo, vaga no dia e nenhum em andamento)"""
     try:
         if not (config.GEMINI_VIDEO and supabase.ativo() and ajudante.ativo() and ajudante.ligado()):
+            return False
+        if pausado():
             return False
         if not (ajudante.sinal() or {}).get("gemini"):       # o teste do Gemini ainda não passou no navegador do ajudante
             return False

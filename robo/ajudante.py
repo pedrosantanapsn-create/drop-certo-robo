@@ -260,6 +260,12 @@ def importar(avisar) -> int:
     for p in _ler({"status": "eq.erro", "loja": "neq._sistema", "select": "id,loja,url,erro", "limit": "10"}):
         if p.get("loja") == "whatsapp":
             avisar(f"📱 WhatsApp: o ajudante não conseguiu publicar no canal.\nMotivo: {str(p.get('erro'))[:400]}")
+        elif p.get("loja") == "video_gemini" and "upgrade" in str(p.get("erro") or "").lower():
+            from . import geminivideo
+            geminivideo.pausar(24)
+            avisar("🎬 Gemini: a conta do projeto está SEM a assinatura que gera vídeos (o Gemini respondeu \"faça upgrade "
+                   "para um plano do Google AI\").\nPausei os pedidos ao Gemini por 24 h — enquanto isso voltam os vídeos "
+                   "automáticos do robô. Quando renovar a assinatura, os vídeos do Gemini voltam sozinhos.")
         elif p.get("loja") == "video_gemini":
             avisar(f"🎬 O ajudante não conseguiu fazer o vídeo no Gemini.\nMotivo: {str(p.get('erro'))[:500]}\n"
                    "Esse vídeo do dia não sai (a oferta já foi para o canal e o site).")
