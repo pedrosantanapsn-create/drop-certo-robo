@@ -224,8 +224,35 @@ async function naPaginaCupons() {
 }
 // ---------------------------------------------------------------------------------------------
 
+// Abas que o ajudante abre e que podem ficar esquecidas (o Chrome às vezes encerra o ajudante no meio do trabalho,
+// antes de ele fechar a aba). Elas se acumulavam às dezenas e estouravam a memória do servidor.
+const PADRAO_ABAS_DO_AJUDANTE = /terabyteshop\.com\.br|amazon\.com\.br\/s\?|mercadolivre\.com\.br\/(afiliados|cupons|ofertas)|mercadolivre\.com\.br\/l\//i;
+
+async function lembrarAba(id) {
+  const { abasAjudante = {} } = await ler(["abasAjudante"]);
+  abasAjudante[id] = Date.now();
+  await guardar({ abasAjudante });
+}
+async function esquecerAba(id) {
+  const { abasAjudante = {} } = await ler(["abasAjudante"]);
+  delete abasAjudante[id];
+  await guardar({ abasAjudante });
+}
+async function limparAbasEsquecidas() {
+  const { abasAjudante = {} } = await ler(["abasAjudante"]);
+  const agora = Date.now();
+  for (const [id, quando] of Object.entries(abasAjudante)) {          // as que o ajudante abriu há mais de 3 minutos
+    if (agora - quando > 180000) { try { await chrome.tabs.remove(Number(id)); } catch (_) { /* já fechada */ } delete abasAjudante[id]; }
+  }
+  await guardar({ abasAjudante });
+  const todas = await chrome.tabs.query({});                          // sobras de antes desta versão: lojas em segundo plano
+  const sobras = todas.filter((t) => !t.active && !t.pinned && PADRAO_ABAS_DO_AJUDANTE.test(t.url || t.pendingUrl || ""));
+  for (const t of sobras.slice(0, 200)) { try { await chrome.tabs.remove(t.id); } catch (_) { /* já fechada */ } }
+}
+
 async function executarNaAba(endereco, funcao, args) {
   const aba = await chrome.tabs.create({ url: endereco, active: false });
+  await lembrarAba(aba.id);
   try {
     await esperarCarregar(aba.id, 45000);
     const atual = await chrome.tabs.get(aba.id);
@@ -239,6 +266,7 @@ async function executarNaAba(endereco, funcao, args) {
     return { link: "", erro: String(e).slice(0, 160) };
   } finally {
     try { await chrome.tabs.remove(aba.id); } catch (_) { /* aba já fechada */ }
+    try { await esquecerAba(aba.id); } catch (_) { /* segue */ }
   }
 }
 
@@ -262,6 +290,7 @@ async function rodada() {
       chrome.action.setBadgeText({ text: "!" });
       return;
     }
+    try { await limparAbasEsquecidas(); } catch (_) { /* segue */ }
     try { await videoGemini(); } catch (e) { await guardar({ ultimoErro: "Gemini: " + String(e).slice(0, 150), ultimoErroQuando: Date.now() }); }
     const r = await fetch(TABELA + "?status=eq.pendente&loja=in.(ml,busca_terabyte,busca_amazon,cupons_terabyte,cupons_ml,whatsapp)&select=id,loja,chave,url,dados&order=criado_em.asc&limit=3",
                           { headers: await cabecalhos() });

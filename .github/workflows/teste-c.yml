@@ -1,0 +1,18 @@
+name: teste-c
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import ajudante
+          for loja in ("cupons_terabyte", "busca_terabyte"):
+              l = ajudante._ler({"loja": f"eq.{loja}", "select": "status,erro,criado_em,feito_em", "order": "criado_em.desc", "limit": "12"})
+              print(f"::warning::{loja}: " + " | ".join(f"{x['status']} {x['criado_em'][5:16]}→{str(x.get('feito_em') or '')[5:16]} {str(x.get('erro') or '')[:70]}" for x in l))
+          PY
