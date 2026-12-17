@@ -1,0 +1,13 @@
+name: teste-pg
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          for id in 1306 1307 1305 1301 1299 1296 1292 1289; do
+            fim=$(curl -s -o /dev/null -m 25 -L --max-redirs 8 -A "Mozilla/5.0" -w "%{url_effective}" "https://eusoubarone.link/yt/go/$id")
+            primeiro=$(curl -s -o /dev/null -m 25 -A "Mozilla/5.0" -w "%{http_code} %{redirect_url}" "https://eusoubarone.link/yt/go/$id")
+            echo "::warning::$id => $primeiro || fim: ${fim:0:160}"
+          done
+          curl -s -m 25 -A "Mozilla/5.0" https://eusoubarone.link/yt | grep -o 'href="[^"]*go/130[0-9]"[^<]*<[^#]*#[0-9]*' | head -3 | sed 's/^/::warning::html /'
