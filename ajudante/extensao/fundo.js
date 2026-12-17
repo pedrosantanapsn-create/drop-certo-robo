@@ -730,16 +730,36 @@ async function publicarWhatsApp(canal, texto, imagem, enviar) {
   if (!texto.trim()) return { erro: "pedido sem texto", etapa: "início" };
   let dataUrl = "";
   if (imagem) { try { dataUrl = await imagemComoDataUrl(imagem); } catch (_) { dataUrl = ""; } }   // sem foto, vai só o texto
+  // A aba do WhatsApp fica aberta dias seguidos; com pouca memória ela pode travar ("Ai, que droga!") ou ficar numa
+  // página de erro, e aí o Chrome não deixa a extensão entrar ("Cannot access contents of the page").
+  // Nesse caso: recarrega; se continuar, fecha e abre uma aba nova (a sessão do WhatsApp continua conectada).
+  const abrirNova = async () => {
+    const nova = await chrome.tabs.create({ url: WHATSAPP, active: true });
+    await esperarCarregar(nova.id, 60000); await dormir(8000);
+    return nova;
+  };
   const abertas = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
+  for (const extra of abertas.slice(1)) { try { await chrome.tabs.remove(extra.id); } catch (_) { /* já fechada */ } }   // só uma aba
   let aba = abertas[0];
   if (aba) { await chrome.tabs.update(aba.id, { active: true }); }
-  else { aba = await chrome.tabs.create({ url: WHATSAPP, active: true }); await esperarCarregar(aba.id, 60000); await dormir(5000); }
+  else { aba = await abrirNova(); }
+  const rodar = async () => {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaWhatsApp, args: [canal, texto, dataUrl, !!enviar] });
+    return (r && r.result) || { erro: "o WhatsApp Web não respondeu" };
+  };
+  const travada = (e) => /cannot access|frame with id|no tab with id|tab was closed|error page|crashed/i.test(String(e));
+  let res;
+  try { res = await rodar(); }
+  catch (e) {
+    if (!travada(e)) return { erro: String(e).slice(0, 160) };
+    try { await chrome.tabs.reload(aba.id); await esperarCarregar(aba.id, 60000); await dormir(8000); res = await rodar(); }
+    catch (e2) {
+      try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ }
+      try { aba = await abrirNova(); res = await rodar(); }
+      catch (e3) { return { erro: "a aba do WhatsApp travou e não voltou nem recarregando nem abrindo de novo: " + String(e3).slice(0, 120), etapa: "aba" }; }
+    }
+  }
   try {
-    const rodar = async () => {
-      const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaWhatsApp, args: [canal, texto, dataUrl, !!enviar] });
-      return (r && r.result) || { erro: "o WhatsApp Web não respondeu" };
-    };
-    let res = await rodar();
     if (res.recarregar) {                           // sobra de tentativa anterior: recarrega e tenta uma vez
       await chrome.tabs.reload(aba.id);
       await esperarCarregar(aba.id, 60000);

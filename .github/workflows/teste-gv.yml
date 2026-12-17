@@ -1,0 +1,19 @@
+name: teste-gv
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests beautifulsoup4 Pillow
+          python - <<'PY'
+          from robo import ajudante
+          for loja in ("video_gemini", "whatsapp"):
+              l = ajudante._ler({"loja": f"eq.{loja}", "select": "status,erro,criado_em", "order": "criado_em.desc", "limit": "40"})
+              ok = [x for x in l if x["status"] in ("pronto", "importado")]
+              print(f"::warning::{loja}: ultimo ok={ok[0]['criado_em'][:16] if ok else 'nenhum nos 40'} | " + " || ".join(f"{x['status']} {x['criado_em'][5:16]} {str(x.get('erro') or '')[:260]}" for x in l[:3]))
+          PY
