@@ -93,3 +93,12 @@ el("whats").addEventListener("click", () => {
       : "WhatsApp: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
   });
 });
+
+el("muse").addEventListener("click", () => {
+  el("estado").textContent = "Abrindo o Muse e preparando (uns 30 segundos)…";
+  chrome.runtime.sendMessage({ tipo: "testarMuse" }, (r) => {
+    el("estado").textContent = r && r.ok
+      ? "DEU CERTO: a foto e o texto estão na caixa do Muse (aba aberta). Não enviei — feche a aba."
+      : "Muse: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
+  });
+});

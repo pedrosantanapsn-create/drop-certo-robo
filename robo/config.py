@@ -78,6 +78,14 @@ GEMINI_VIDEOS_DIA = min(int(_env("GEMINI_VIDEOS_DIA", "3") or 3), 3)     # o pla
 GEMINI_INTERVALO_H = float(_env("GEMINI_INTERVALO_H", "3") or 3)       # horas entre os vídeos do dia (não saem colados)
 GEMINI_SKILL = _env("GEMINI_SKILL", "criador-videos-drop-certo-v6")
 GEMINI_PROMPT = _env("GEMINI_PROMPT", "faca em video. Produto: {nome}. Preço: {preco}.")
+# Quem faz os vídeos de IA pelo ajudante: "muse" (muse.ai, grátis) ou "gemini" (precisa da assinatura)
+VIDEO_IA = (_env("VIDEO_IA", "muse") or "muse").strip().lower()
+MUSE_VIDEOS_DIA = min(int(_env("MUSE_VIDEOS_DIA", "2") or 2), 6)      # o Muse faz 6 clipes de 10 s por dia; formato B gasta 3
+MUSE_INTERVALO_H = float(_env("MUSE_INTERVALO_H", "3") or 3)
+MUSE_FORMATO = (_env("MUSE_FORMATO", "B") or "B").strip().upper()[:1]
+MUSE_PROMPT = _env("MUSE_PROMPT", "Use a skill Drop Certo — Vídeos de Achados. Formato {formato}. Produto: {nome}. "
+                   "Preço: {preco}. A foto do produto está em anexo. Sem narração: só música e efeitos. "
+                   "Junte os clipes num vídeo só e me entregue o vídeo final.")
 # Páginas de links de outros criadores usadas só como IDEIA de produto (o produto é procurado na Shopee com o seu link)
 PAGINAS_FONTE = [u.strip() for u in _env("PAGINAS_FONTE", "https://eusoubarone.link/yt").split(",") if u.strip()]
 PAGINAS_HORAS = float(_env("PAGINAS_HORAS", "2") or 2)

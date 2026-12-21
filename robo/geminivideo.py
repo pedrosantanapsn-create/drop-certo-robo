@@ -34,14 +34,19 @@ def _dia() -> dict:
     return d if d.get("dia") == _hoje() else {"dia": _hoje(), "n": 0, "ultimo": 0}
 
 
-def pausar(horas: float) -> None:
-    """Sem assinatura (o Gemini pede upgrade): para de pedir por um tempo, e os vídeos automáticos voltam."""
-    supabase.gravar_config("gemini_pausado_ate", str(int(time.time() + horas * 3600)))
+def gerador() -> str:
+    """Quem faz os vídeos de IA agora: "muse" ou "gemini"."""
+    return "muse" if config.VIDEO_IA == "muse" else "gemini"
 
 
-def pausado() -> bool:
+def pausar(horas: float, quem: str = "gemini") -> None:
+    """Sem assinatura (Gemini) ou limite do dia (Muse): para de pedir por um tempo, e os vídeos automáticos voltam."""
+    supabase.gravar_config(f"{quem}_pausado_ate", str(int(time.time() + horas * 3600)))
+
+
+def pausado(quem: str | None = None) -> bool:
     try:
-        return time.time() < float((supabase.ler_config("gemini_pausado_ate") or {}).get("valor") or 0)
+        return time.time() < float((supabase.ler_config(f"{quem or gerador()}_pausado_ate") or {}).get("valor") or 0)
     except (TypeError, ValueError):
         return False
 
@@ -53,12 +58,15 @@ def disponivel() -> bool:
             return False
         if pausado():
             return False
-        if not (ajudante.sinal() or {}).get("gemini"):       # o teste do Gemini ainda não passou no navegador do ajudante
+        quem = gerador()
+        if not (ajudante.sinal() or {}).get(quem):           # o teste (Gemini ou Muse) ainda não passou no navegador do ajudante
             return False
         dia = _dia()
-        if dia["n"] >= config.GEMINI_VIDEOS_DIA:
+        limite, intervalo = ((config.MUSE_VIDEOS_DIA, config.MUSE_INTERVALO_H) if quem == "muse"
+                             else (config.GEMINI_VIDEOS_DIA, config.GEMINI_INTERVALO_H))
+        if dia["n"] >= limite:
             return False
-        if time.time() - float(dia.get("ultimo") or 0) < config.GEMINI_INTERVALO_H * 3600:
+        if time.time() - float(dia.get("ultimo") or 0) < intervalo * 3600:
             return False
         return not ajudante._ler({"status": "eq.pendente", "loja": f"eq.{LOJA}", "select": "id", "limit": "1"})
     except Exception as erro:  # noqa: BLE001
@@ -71,10 +79,14 @@ def pedir(produto, foto: Path, legenda: str) -> bool:
     dia = _dia()
     url = supabase.enviar_imagem(foto, f"gemini_{int(time.time())}.jpg")
     nome = " ".join((produto.nome or "").split())[:90]
-    prompt = config.GEMINI_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "")
+    quem = gerador()
+    if quem == "muse":
+        prompt = config.MUSE_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "", formato=config.MUSE_FORMATO)
+    else:
+        prompt = config.GEMINI_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "")
     criado = ajudante.pedir(f"gv:{dia['dia']}:{dia['n'] + 1}", url,
-                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome,
-                             "legenda": legenda}, loja=LOJA)
+                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome, "gerador": quem,
+                             "preco": produto.preco, "legenda": legenda}, loja=LOJA)
     if criado:
         dia["n"] += 1
         dia["ultimo"] = int(time.time())
@@ -114,6 +126,17 @@ def publicar(pedido: dict, avisar) -> None:
                       "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
                       "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                       "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final)])
+        quem = "Muse" if dados.get("gerador") == "muse" else "Gemini"
+        if quem == "Muse":                                  # o Muse faz sem narração: o robô põe a voz Kokoro
+            try:
+                from . import musevoz
+                preco = float(dados["preco"]) if dados.get("preco") not in (None, "") else None
+                falas = musevoz.falas_do_video(final, pasta, nome, preco)
+                com_voz = musevoz.colocar_voz(final, falas, pasta, pasta / "muse_voz.mp4")
+                final = com_voz
+                status.append("• Voz Kokoro: " + " / ".join(f for _, f in falas)[:300])
+            except Exception as erro:  # noqa: BLE001
+                status.append(f"• Voz: não consegui pôr ({str(erro)[:120]}) — saiu só com a música")
         legenda = str(dados.get("legenda") or nome).rstrip() + AVISO_IA
         if instagram.ativo():
             try:
@@ -126,8 +149,8 @@ def publicar(pedido: dict, avisar) -> None:
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• TikTok: erro — {str(erro)[:160]}")
         try:
-            telegram.enviar_video(config.ADMIN_CHAT_ID, final, "🎬 Vídeo feito pelo Gemini (habilidade "
-                                  f"{config.GEMINI_SKILL})", capa=None)
+            telegram.enviar_video(config.ADMIN_CHAT_ID, final, f"🎬 Vídeo feito pelo {quem}"
+                                  + (" + voz Kokoro" if quem == "Muse" else f" (habilidade {config.GEMINI_SKILL})"), capa=None)
         except Exception as erro:  # noqa: BLE001
             status.append(f"• Não consegui te mandar o arquivo — {str(erro)[:100]}")
     try:
@@ -136,5 +159,5 @@ def publicar(pedido: dict, avisar) -> None:
     except Exception as erro:  # noqa: BLE001
         print(f"::warning::Gemini (histórico): {str(erro)[:100]}")
     _apagar_partes(pedido["id"])
-    avisar(f"🎬 Vídeo do Gemini: {nome[:70]}\n" + "\n".join(status)
+    avisar(f"🎬 Vídeo do {quem}: {nome[:70]}\n" + "\n".join(status)
            + "\n\nNo Instagram, marque o vídeo como \"feito com IA\" (Editar → Mais opções) — o robô não consegue marcar.")

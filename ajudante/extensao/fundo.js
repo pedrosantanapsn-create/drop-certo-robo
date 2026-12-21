@@ -51,6 +51,17 @@ chrome.runtime.onMessage.addListener((msg, _de, responder) => {
       });
     return true;
   }
+  if (msg && msg.tipo === "testarMuse") {
+    prepararMuse({ prompt: "Teste do Drop Certo (não gere nada)", imagem: IMAGEM_TESTE }, false)
+      .catch((e) => ({ erro: String(e) }))
+      .then(async (r) => {
+        if (r.ok) await guardar({ museOk: true });    // libera os vídeos do Muse: o robô só pede depois deste teste passar
+        await guardar({ estado: r.ok ? "Teste do Muse: DEU CERTO — a foto e o texto entraram na caixa (não enviei; ela se limpa sozinha em 20 s). Pode fechar a aba do Muse."
+                                     : "Teste do Muse: " + (r.erro || "sem resposta") + (r.etapa ? " [etapa: " + r.etapa + "]" : "") });
+        try { responder(r); } catch (_) { /* janelinha já fechada */ }
+      });
+    return true;
+  }
   if (msg && msg.tipo === "agora") { rodada().then(() => responder({ ok: true })); return true; }
 });
 
@@ -66,9 +77,9 @@ async function cabecalhos(extra) {
 }
 
 async function sinalDeVida(precisaLogin) {
-  const { geminiOk, whatsappOk } = await ler(["geminiOk", "whatsappOk"]);     // só vira verdade depois que o teste do Gemini passa neste navegador
+  const { geminiOk, whatsappOk, museOk } = await ler(["geminiOk", "whatsappOk", "museOk"]);     // só vira verdade depois que o teste do Gemini passa neste navegador
   const corpo = { loja: "_sistema", chave: "_batimento", status: "sinal",
-                  dados: { precisa_login: !!precisaLogin, onde: "extensao", versao: chrome.runtime.getManifest().version, gemini: !!geminiOk, whatsapp: !!whatsappOk },
+                  dados: { precisa_login: !!precisaLogin, onde: "extensao", versao: chrome.runtime.getManifest().version, gemini: !!geminiOk, whatsapp: !!whatsappOk, muse: !!museOk },
                   feito_em: new Date().toISOString() };
   let r = await fetch(TABELA + "?chave=eq._batimento", {
     method: "PATCH", headers: await cabecalhos({ Prefer: "return=representation" }), body: JSON.stringify(corpo) });
@@ -558,11 +569,15 @@ async function videoGemini() {
     const p = lista[0], dados = p.dados || {};
     await guardar({ estado: "Gemini: preparando o vídeo de " + String(dados.nome || "").slice(0, 40) + "…" });
     let res;
-    try { res = await prepararGemini({ skill: dados.skill, prompt: dados.prompt, imagem: p.url }, true); }
+    const ehMuse = dados.gerador === "muse";
+    if (ehMuse) await guardar({ estado: "Muse: preparando o vídeo de " + String(dados.nome || "").slice(0, 40) + "…" });
+    try { res = ehMuse ? await prepararMuse({ prompt: dados.prompt, imagem: p.url }, true)
+                       : await prepararGemini({ skill: dados.skill, prompt: dados.prompt, imagem: p.url }, true); }
     catch (e) { res = { erro: String(e).slice(0, 160) }; }
     if (!res.ok) {
-      await responder(p.id, { status: "erro", erro: "Gemini (" + (res.etapa || "início") + "): " + (res.erro || "sem detalhe") });
-      await guardar({ ultimoErro: "Gemini: " + (res.erro || ""), ultimoErroQuando: Date.now() });
+      const quem = ehMuse ? "Muse" : "Gemini";
+      await responder(p.id, { status: "erro", erro: quem + " (" + (res.etapa || "início") + "): " + (res.erro || "sem detalhe") });
+      await guardar({ ultimoErro: quem + ": " + (res.erro || ""), ultimoErroQuando: Date.now() });
       return;
     }
     await guardar({ gv: { id: p.id, tabId: res.tabId, inicio: Date.now(), dados } });
@@ -570,6 +585,7 @@ async function videoGemini() {
   }
   // Já tem um vídeo sendo gerado: ficou pronto?
   const fechar = async () => { try { await chrome.tabs.remove(gv.tabId); } catch (_) { /* já fechada */ } await chrome.storage.local.remove("gv"); };
+  if (gv.dados && gv.dados.gerador === "muse") { await acompanharMuse(gv, fechar); return; }
   let res;
   try {
     const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaGeminiVideo });
@@ -627,6 +643,180 @@ async function videoGemini() {
   let { total = 0 } = await ler(["total"]);
   await guardar({ ultimo: "vídeo do Gemini: " + String(gv.dados.nome || "").slice(0, 40), ultimoQuando: Date.now(), total: total + 1,
                   estado: "Ligado. Vídeo do Gemini entregue ao robô." });
+  await fechar();
+}
+
+
+// =============================================================================================
+// MUSE (muse.ai, da Meta) — mesmo caminho do Gemini: nova conversa, foto do produto, pedido à skill
+// "Drop Certo — Vídeos de Achados", espera o vídeo e devolve ao robô (o robô põe a voz Kokoro).
+// =============================================================================================
+const MUSE = "https://muse.ai/thread/new";
+const MUSE_LIMITE_MS = 25 * 60 * 1000;           // vídeo de 30 s (3 clipes) pode levar uns 10 a 15 min
+const MUSE_ESTAVEL_MS = 90 * 1000;               // depois que o vídeo aparece, espera 90 s sem novidade (clipes extras)
+
+// ---- Roda DENTRO do Muse: cola a foto, escreve o pedido e (se enviar) manda ----
+async function naPaginaMuse(prompt, dataUrl, enviar) {
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visivel = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  const ate = async (fn, limite) => { const fim = Date.now() + limite; while (Date.now() < fim) { const v = fn(); if (v) return v; await esperar(300); } return null; };
+  const caixa = await ate(() => [...document.querySelectorAll('textarea')].find(visivel), 30000);
+  if (!caixa) return { erro: "não achei a caixa de mensagem do Muse (pediu login?)", etapa: "caixa", login: /login|entrar|signin/i.test(location.href) };
+  const escrever = (t) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(caixa, t);
+    caixa.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const anexos = () => document.querySelectorAll('button[aria-label="Remover anexo"]').length;
+  const limpar = async () => { escrever(""); for (const b of document.querySelectorAll('button[aria-label="Remover anexo"]')) { b.click(); await esperar(300); } };
+  await limpar();
+
+  // 1) foto do produto pelo campo de arquivo (o botão "Anexar arquivo" usa esse campo)
+  const blob = await (await fetch(dataUrl)).blob();
+  const arquivo = new File([blob], "produto.jpg", { type: blob.type || "image/jpeg" });
+  const campo = document.querySelector('input[type="file"]');
+  if (!campo) return { erro: "não achei onde anexar a foto no Muse", etapa: "foto" };
+  const d = new DataTransfer(); d.items.add(arquivo);
+  campo.files = d.files;
+  campo.dispatchEvent(new Event("change", { bubbles: true }));
+  if (!(await ate(() => anexos() > 0, 15000))) return { erro: "o Muse não aceitou a foto do produto", etapa: "foto" };
+  await esperar(3000);                             // tempo de a foto subir
+
+  // 2) texto do pedido
+  escrever(prompt);
+  await esperar(700);
+  if (!enviar) { setTimeout(() => { limpar(); }, 20000); return { ok: true, preparado: true }; }
+
+  // 3) enviar
+  const botao = await ate(() => [...document.querySelectorAll('button[aria-label="Enviar"]')].find((b) => visivel(b) && !b.disabled), 15000);
+  if (botao) botao.click();
+  else { caixa.focus(); for (const t of ["keydown", "keyup"]) caixa.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); }
+  const foi = await ate(() => !caixa.value.trim() || /\/thread\/[0-9a-f-]{20,}/.test(location.pathname), 20000);
+  if (!foi) return { erro: "cliquei em enviar mas a mensagem não saiu", etapa: "enviar" };
+  return { ok: true };
+}
+
+// ---- Roda DENTRO do Muse: quantos vídeos já apareceram na conversa? ----
+async function naPaginaMuseOlhar() {
+  const videos = [...document.querySelectorAll('[data-hatch-video-wrapper]')];
+  const area = document.querySelector('[role="region"][aria-label="Conversa"]') || document.querySelector("main") || document.body;
+  const texto = (area.innerText || "").replace(/\s+/g, " ").trim().slice(-500);
+  return { n: videos.length, nomes: videos.map((v) => (v.getAttribute("aria-label") || "").slice(0, 80)), texto };
+}
+
+// ---- Roda DENTRO do Muse: abre cada vídeo, pega o mais longo (o juntado) e devolve o arquivo ----
+async function naPaginaMuseBaixar() {
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fechar = async () => {
+    const b = [...document.querySelectorAll('[role="dialog"] button')].find((x) => x.getAttribute("aria-label") === "Fechar");
+    if (b) b.click(); else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await esperar(800);
+  };
+  let melhor = null;
+  for (const w of [...document.querySelectorAll('[data-hatch-video-wrapper]')]) {
+    w.scrollIntoView({ block: "center" });
+    await esperar(600);
+    w.click();
+    let v = null;
+    for (let i = 0; i < 30 && !v; i++) {
+      await esperar(500);
+      v = [...document.querySelectorAll('[role="dialog"] video, video')].find((x) => x.getBoundingClientRect().width > 150 && x.duration > 1);
+    }
+    if (v && (!melhor || v.duration > melhor.duracao)) melhor = { src: v.currentSrc || v.src, duracao: v.duration, nome: w.getAttribute("aria-label") || "" };
+    await fechar();
+  }
+  if (!melhor || !melhor.src) return { erro: "o vídeo apareceu mas não abriu" };
+  try {
+    const blob = await (await fetch(melhor.src)).blob();
+    const b64 = await new Promise((ok, falha) => { const l = new FileReader(); l.onload = () => ok(String(l.result).split(",")[1] || ""); l.onerror = () => falha(l.error); l.readAsDataURL(blob); });
+    return { b64, tipo: blob.type || "video/mp4", duracao: melhor.duracao, nome: melhor.nome.slice(0, 80) };
+  } catch (e) { return { erro: "não consegui baixar o vídeo do Muse (" + String(e).slice(0, 80) + ")" }; }
+}
+// ---------------------------------------------------------------------------------------------
+
+async function prepararMuse(d, enviar) {
+  const dataUrl = await imagemComoDataUrl(d.imagem);
+  const aba = await chrome.tabs.create({ url: MUSE, active: true });
+  await esperarCarregar(aba.id, 45000);
+  await dormir(5000);
+  const atual = await chrome.tabs.get(aba.id);
+  if (!/^https:\/\/muse\.ai\//.test(atual.url || "")) {
+    try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ }
+    return { erro: "o Muse pediu login: entre na conta do Muse neste navegador", login: true };
+  }
+  let res;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: aba.id }, func: naPaginaMuse, args: [d.prompt, dataUrl, !!enviar] });
+    res = (r && r.result) || { erro: "a página do Muse não respondeu" };
+  } catch (e) { res = { erro: String(e).slice(0, 160) }; }
+  if (res.erro) { try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ } }
+  res.tabId = aba.id;
+  return res;
+}
+
+// Já pedido: o vídeo do Muse ficou pronto? (chamado pela videoGemini quando o pedido é do Muse)
+async function acompanharMuse(gv, fechar) {
+  let olhar;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaMuseOlhar });
+    olhar = (r && r.result) || { n: 0, texto: "" };
+  } catch (e) {
+    await responder(gv.id, { status: "erro", erro: "Muse: a aba do vídeo foi fechada (" + String(e).slice(0, 80) + ")" });
+    await fechar();
+    return;
+  }
+  const minutos = Math.round((Date.now() - gv.inicio) / 60000);
+  if (!olhar.n) {
+    const recusa = /limite|atingiu|cota|amanh[ãa]|n[ãa]o (posso|consigo) (gerar|criar|fazer)|tente (de )?novo mais tarde|try again later/i.test(olhar.texto || "");
+    if ((recusa && minutos >= 3) || Date.now() - gv.inicio > MUSE_LIMITE_MS) {
+      await responder(gv.id, { status: "erro", erro: "Muse não entregou o vídeo em " + minutos + " min. Resposta: " + (olhar.texto || "(vazia)").slice(-300) });
+      await fechar();
+    } else {
+      await guardar({ estado: "Muse: gerando o vídeo (" + minutos + " min)…" });
+    }
+    return;
+  }
+  // apareceu vídeo: espera ficar 90 s sem aparecer outro (ele pode mandar os clipes separados depois)
+  if (olhar.n !== gv.nVideos) {
+    gv.nVideos = olhar.n; gv.desde = Date.now();
+    await guardar({ gv, estado: "Muse: " + olhar.n + " vídeo(s) na conversa, esperando terminar…" });
+    return;
+  }
+  if (Date.now() - (gv.desde || 0) < MUSE_ESTAVEL_MS && Date.now() - gv.inicio < MUSE_LIMITE_MS) return;
+  let res;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaMuseBaixar });
+    res = (r && r.result) || { erro: "a página do Muse não respondeu" };
+  } catch (e) { res = { erro: String(e).slice(0, 120) }; }
+  if (!res.b64 || res.b64.length < 20000) {
+    gv.tentativas = (gv.tentativas || 0) + 1;
+    if (gv.tentativas >= 3) {
+      await responder(gv.id, { status: "erro", erro: "Muse: " + (res.erro || "arquivo vazio") });
+      await fechar();
+    } else { await guardar({ gv }); }
+    return;
+  }
+  await entregarVideo(gv, res.b64, { gerador: "muse", duracao: res.duracao, arquivo: res.nome }, fechar, "Muse");
+}
+
+// Manda o vídeo ao robô em pedaços (serve para o Gemini e para o Muse)
+async function entregarVideo(gv, b64, extra, fechar, quem) {
+  const partes = Math.ceil(b64.length / PEDACO);
+  for (let i = 0; i < partes; i++) {
+    const corpo = { loja: "_sistema", chave: "gvparte:" + gv.id + ":" + String(i).padStart(3, "0"), url: "", status: "parte",
+                    dados: { b: b64.slice(i * PEDACO, (i + 1) * PEDACO) } };
+    const r = await fetch(TABELA + "?on_conflict=chave", { method: "POST", body: JSON.stringify(corpo),
+      headers: await cabecalhos({ Prefer: "resolution=merge-duplicates,return=minimal" }) });
+    if (!r.ok && r.status !== 409) {
+      await responder(gv.id, { status: "erro", erro: quem + ": vídeo pronto, mas falhou o envio ao robô (parte " + i + ", " + r.status + ")" });
+      await fechar();
+      return;
+    }
+  }
+  const dados = Object.assign({}, gv.dados, extra || {}, { partes, tamanho: b64.length });
+  await responder(gv.id, { status: "pronto", dados });
+  let { total = 0 } = await ler(["total"]);
+  await guardar({ ultimo: "vídeo do " + quem + ": " + String(gv.dados.nome || "").slice(0, 40), ultimoQuando: Date.now(), total: total + 1,
+                  estado: "Ligado. Vídeo do " + quem + " entregue ao robô." });
   await fechar();
 }
 

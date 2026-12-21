@@ -55,7 +55,7 @@ def sinal() -> dict | None:
         return None
     quando = datetime.fromisoformat(str(linhas[0]["feito_em"]).replace("Z", "+00:00"))
     dados = linhas[0].get("dados") or {}
-    return {"quando": quando, "precisa_login": bool(dados.get("precisa_login")), "gemini": bool(dados.get("gemini")), "whatsapp": bool(dados.get("whatsapp")),
+    return {"quando": quando, "precisa_login": bool(dados.get("precisa_login")), "gemini": bool(dados.get("gemini")), "whatsapp": bool(dados.get("whatsapp")), "muse": bool(dados.get("muse")),
             "versao": str(dados.get("versao") or "")}
 
 
@@ -260,6 +260,16 @@ def importar(avisar) -> int:
     for p in _ler({"status": "eq.erro", "loja": "neq._sistema", "select": "id,loja,url,erro", "limit": "10"}):
         if p.get("loja") == "whatsapp":
             avisar(f"📱 WhatsApp: o ajudante não conseguiu publicar no canal.\nMotivo: {str(p.get('erro'))[:400]}")
+        elif p.get("loja") == "video_gemini" and str(p.get("erro") or "").startswith("Muse"):
+            erro = str(p.get("erro") or "")
+            if any(t in erro.lower() for t in ("limite", "cota", "amanhã", "amanha", "try again later")):
+                from . import geminivideo
+                geminivideo.pausar(12, "muse")
+                avisar("🎬 Muse: chegou ao limite de vídeos. Pausei os pedidos ao Muse por 12 h — enquanto isso "
+                       f"saem os vídeos automáticos do robô.\nResposta: {erro[:300]}")
+            else:
+                avisar(f"🎬 O ajudante não conseguiu fazer o vídeo no Muse.\nMotivo: {erro[:500]}\n"
+                       "Esse vídeo não sai (a oferta já foi para o canal e o site).")
         elif p.get("loja") == "video_gemini" and "upgrade" in str(p.get("erro") or "").lower():
             from . import geminivideo
             geminivideo.pausar(24)

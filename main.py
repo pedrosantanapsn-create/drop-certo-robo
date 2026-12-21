@@ -531,7 +531,7 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
                 raise RuntimeError(motivo_video)
             if gemini_livre:                      # o vídeo do dia é o do Gemini (já vem com mascote, preço e fala)
                 quer_gemini = True
-                raise RuntimeError("pedi este ao Gemini pelo ajudante — sai sozinho no Instagram e no TikTok em alguns minutos")
+                raise RuntimeError(f"pedi este ao {geminivideo.gerador().capitalize()} pelo ajudante — sai sozinho no Instagram e no TikTok em alguns minutos")
             numero_achado = redes.proximo_achado()
             if numero_achado:                   # o número vai na cena final e na fala; o site mostra o mesmo número
                 textos["achado"] = numero_achado
