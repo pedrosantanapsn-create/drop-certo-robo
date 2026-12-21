@@ -47,7 +47,7 @@ def falar(texto, voz):
                 return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]), m
             print(f"::warning::{m} {r.status_code} {r.text[:160]}"); break
     raise RuntimeError("Gemini TTS indisponível")
-for voz in ("Puck", "Fenrir"):
+for voz in ("Puck",):
     try:
         for i, (_, t) in enumerate(FALAS):
             pcm, m = falar(t, voz)

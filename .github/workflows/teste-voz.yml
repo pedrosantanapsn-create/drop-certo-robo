@@ -1,5 +1,7 @@
 name: teste-voz
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   t:
     runs-on: ubuntu-24.04
@@ -12,8 +14,7 @@ jobs:
           mkdir -p modelos; base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
           curl -sSL -o modelos/kokoro-v1.0.onnx "$base/kokoro-v1.0.onnx"; curl -sSL -o modelos/voices-v1.0.bin "$base/voices-v1.0.bin"
           python .github/teste/vozes.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vozes
-          path: vozes
-          retention-days: 1
+      - run: |
+          git config user.name "Claude"; git config user.email "noreply@anthropic.com"
+          git checkout -q --orphan teste-vozes; git rm -rq --cached . ; git add vozes; git commit -qm "vozes de teste"
+          git push -qf origin teste-vozes
