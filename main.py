@@ -66,6 +66,7 @@ Comandos:
 /relatorio — posts e cliques dos últimos 7 dias (/relatorio 30 = 30 dias)
 /conferir — confere agora preços e ofertas esgotadas do site
 /voz — testa a narração dos vídeos
+/muse link (mande o vídeo do Muse com essa legenda) — põe a voz Kokoro no vídeo; /muse postar publica
 /ofertas — sugere ofertas de tecnologia para postar (sai sozinho todo dia às 10h)
 /ml — liga/confere a API oficial do Mercado Livre
 /awin — sua conta Awin: ID de afiliada e lojas aceitas (Casas Bahia, KaBuM!…)
@@ -155,7 +156,7 @@ class PrecisaCompleto(Exception):
 
 # Comandos que precisam de vídeo/voz/fotos (na rodada rápida vão direto para a completa)
 COMANDOS_PESADOS = {"/montar", "/video_top", "/videotop", "/top5", "/custo", "/custobeneficio", "/custo_beneficio",
-                    "/voz", "/agora", "/site", "/conferir", "/relatorio"}
+                    "/voz", "/agora", "/site", "/conferir", "/relatorio", "/muse"}
 
 
 def processar_oferta(mensagem: dict, chat_id) -> None:
@@ -587,6 +588,8 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
 
     # 4b. Instagram (Reels automático)
     legenda_redes = legenda.montar_legenda(produto, textos, com_link=False)
+    if mensagem.get("_video_ia"):
+        legenda_redes = legenda_redes.rstrip() + geminivideo.AVISO_IA
     if quer_gemini:
         try:
             if not geminivideo.pedir(produto, fotos[0], legenda_redes):
@@ -929,6 +932,8 @@ def tratar(mensagem: dict) -> None:
         guardar_clipe(chat_id, mensagem, texto)
     elif comando == "/montar":
         montar_clipes(chat_id, texto)
+    elif comando == "/muse":
+        voz_no_muse(chat_id, mensagem, texto)
     elif comando in ("/roteiros", "/pagina", "/página"):
         try:
             n = roteiros.gerar()
@@ -1216,6 +1221,61 @@ def montar_clipes(chat_id, texto: str) -> None:
     supabase.gravar_config(CHAVE_CLIPES, json.dumps({**estado, "link": link, "montado": fid}))
     if not com_voz:
         telegram.enviar_texto(chat_id, f"⚠️ Saiu sem narração ({video.motivo_sem_voz[:120]}); as legendas estão lá.")
+
+
+CHAVE_MUSE = "muse_video"        # {"link": "...", "montado": file_id do vídeo com voz}
+
+
+def voz_no_muse(chat_id, mensagem: dict, texto: str) -> None:
+    """/muse link (com o vídeo do Muse) → põe a voz Kokoro e te manda para ver. /muse postar → publica."""
+    from robo import musevoz
+    try:
+        estado = json.loads((supabase.ler_config(CHAVE_MUSE) or {}).get("valor") or "{}")
+    except ValueError:
+        estado = {}
+    if "postar" in texto.lower().split():
+        if not (estado.get("montado") and estado.get("link")):
+            telegram.enviar_texto(chat_id, "Ainda não tem vídeo do Muse com voz. Mande o vídeo com a legenda: /muse link-do-produto")
+            return
+        supabase.gravar_config(CHAVE_MUSE, "{}")
+        processar_oferta({"caption": estado["link"], "video": {"file_id": estado["montado"]},
+                          "chat": {"id": chat_id}, "_video_ia": True}, chat_id)
+        return
+    arq = mensagem.get("video") or {}
+    if not arq and str((mensagem.get("document") or {}).get("mime_type", "")).startswith("video/"):
+        arq = mensagem["document"]
+    if not arq.get("file_id"):
+        telegram.enviar_texto(chat_id, "🎙️ Mande o vídeo do Muse (feito SEM narração) com a legenda:\n/muse link-do-produto\n"
+                              "O robô escreve a fala pelos textos do vídeo, coloca a voz Kokoro e abaixa a música.\n"
+                              "Depois: /muse postar")
+        return
+    if int(arq.get("file_size") or 0) > 20 * 1024 * 1024:
+        telegram.enviar_texto(chat_id, "Esse vídeo passa de 20 MB (limite do Telegram para robôs). Baixe em qualidade menor.")
+        return
+    link = next(iter(fila.RE_LINK.findall(texto)), "")
+    nome, preco = "", None
+    if link:
+        try:
+            produto, _ = roteiros.ler_produto(texto.split(None, 1)[1] if len(texto.split()) > 1 else link)
+            nome, preco = produto.nome or "", produto.preco
+        except Exception as erro:  # noqa: BLE001
+            print("Muse (ler produto):", repr(erro)[:150])
+    telegram.enviar_texto(chat_id, "⏳ Pondo a voz no vídeo do Muse…")
+    with tempfile.TemporaryDirectory() as tmp:
+        pasta = Path(tmp)
+        bruto = telegram.baixar_arquivo(arq["file_id"], pasta / "muse.mp4")
+        falas = musevoz.falas_do_video(bruto, pasta, nome, preco)
+        try:
+            pronto = musevoz.colocar_voz(bruto, falas, pasta, pasta / "muse_com_voz.mp4")
+        except Exception as erro:  # noqa: BLE001
+            telegram.enviar_texto(chat_id, f"⚠️ Não consegui pôr a voz ({str(erro)[:150]}).")
+            return
+        roteiro_txt = "\n".join(f"{t:>5.1f}s  {f}" for t, f in falas)
+        resposta = telegram.enviar_video(chat_id, pronto, ("🎙️ Vídeo do Muse com voz Kokoro.\n" + roteiro_txt)[:1000]
+                                         + ("\n\nGostou? /muse postar" if link else
+                                            "\n\nPara postar, mande de novo com o link: /muse link-do-produto"))
+    fid = ((resposta or {}).get("video") or {}).get("file_id", "")
+    supabase.gravar_config(CHAVE_MUSE, json.dumps({"link": link, "montado": fid}))
 
 
 def enviar_roteiro(chat_id, mensagem: dict, texto: str) -> None:
