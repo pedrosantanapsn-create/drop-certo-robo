@@ -6,7 +6,7 @@ FALAS = [  # (início em segundos, texto) — acompanha as cenas do vídeo de te
     (0.25, "Olha o que eu achei!"),
     (4.6, "Notebook gamer, pra quem joga e estuda."),
     (10.2, "Teclado RGB colorido!"),
-    (14.9, "Teclado numérico..."),
+    (14.9, "Teclado numérico,"),
     (17.9, "e tela grande."),
     (22.4, "Tudo isso por só três mil e quinhentos reais!"),
     (26.9, "Link na bio, dropcerto ponto tech!"),
@@ -15,10 +15,14 @@ SAIDA = Path("vozes"); SAIDA.mkdir(exist_ok=True)
 (SAIDA / "falas.json").write_text(json.dumps(FALAS, ensure_ascii=False))
 
 # --- Kokoro (o que o robô usa hoje)
+if os.environ.get("SO_GEMINI"):
+    k=None
+else:
+  pass
 import soundfile as sf
 from kokoro_onnx import Kokoro
-k = Kokoro("modelos/kokoro-v1.0.onnx", "modelos/voices-v1.0.bin")
-for voz in ("pm_santa", "pf_dora"):
+k = Kokoro("modelos/kokoro-v1.0.onnx", "modelos/voices-v1.0.bin") if not os.environ.get("SO_GEMINI") else None
+for voz in (() if k is None else ("pm_santa", "pf_dora")):
     for i, (_, t) in enumerate(FALAS):
         a, taxa = k.create(t, voice=voz, speed=1.15, lang="pt-br")
         sf.write(f"vozes/kokoro_{voz}_{i}.wav", a, taxa)
@@ -43,8 +47,13 @@ def falar(texto, voz):
             if r.status_code == 404:
                 break
             if r.ok:
+                try:
+                    dado = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+                except (KeyError, IndexError):
+                    print(f"::warning::sem áudio ({texto}): {json.dumps(r.json())[:200]}")
+                    time.sleep(5); continue
                 modelos = [m] + [x for x in modelos if x != m]
-                return base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]), m
+                return base64.b64decode(dado), m
             print(f"::warning::{m} {r.status_code} {r.text[:160]}"); break
     raise RuntimeError("Gemini TTS indisponível")
 for voz in ("Puck",):

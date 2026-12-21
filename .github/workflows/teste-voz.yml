@@ -6,6 +6,7 @@ jobs:
   t:
     runs-on: ubuntu-24.04
     env:
+      SO_GEMINI: '1'
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - uses: actions/checkout@v6
