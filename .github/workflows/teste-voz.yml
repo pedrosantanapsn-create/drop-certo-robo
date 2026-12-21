@@ -1,0 +1,19 @@
+name: teste-voz
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install -q requests kokoro-onnx soundfile
+          mkdir -p modelos; base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -sSL -o modelos/kokoro-v1.0.onnx "$base/kokoro-v1.0.onnx"; curl -sSL -o modelos/voices-v1.0.bin "$base/voices-v1.0.bin"
+          python .github/teste/vozes.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vozes
+          path: vozes
+          retention-days: 1
