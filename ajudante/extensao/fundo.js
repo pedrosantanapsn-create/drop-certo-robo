@@ -651,8 +651,9 @@ async function videoGemini() {
 // MUSE (muse.ai, da Meta) — mesmo caminho do Gemini: nova conversa, foto do produto, pedido à skill
 // "Drop Certo — Vídeos de Achados", espera o vídeo e devolve ao robô (o robô põe a voz Kokoro).
 // =============================================================================================
-// A skill do Muse vale na conversa em que foi criada: o ajudante trabalha sempre nessa conversa.
-const MUSE = "https://muse.ai/thread/958817d9-0dc1-4221-ab64-fa2d68338d2f";
+// Conversa nova a cada vídeo (testado em 21/12/2026: a skill funciona em conversa nova e não mistura produtos).
+// O robô pode mandar outra conversa em dados.conversa.
+const MUSE = "https://muse.ai/thread/new";
 const MUSE_LIMITE_MS = 25 * 60 * 1000;           // vídeo de 30 s (3 clipes) pode levar uns 10 a 15 min
 const MUSE_ESTAVEL_MS = 90 * 1000;               // depois que o vídeo aparece, espera 90 s sem novidade (clipes extras)
 
