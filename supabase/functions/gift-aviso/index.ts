@@ -7,7 +7,8 @@
 // O aviso vai para o grupo em gift_chat_id (tabela "config"); sem ele, ou se o grupo falhar, vai para a dona (admin_chat_id).
 // O código do gift card nunca é escrito nos registros nem no banco: só vai no Telegram e volta para a extensão.
 
-const MODELOS = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash"];
+// O lite vem primeiro: em 22/12/2026 respondia em 3 a 4 s, e os outros passavam de 20 s ou davam 503
+const MODELOS = ["gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"];
 const LIMITE_FOTO = 6_000_000;                       // letras em base64 (uns 4,5 MB de foto)
 // Páginas oficiais de resgate. O botão só usa esta lista, nunca um endereço escrito na foto ou no texto.
 const LOJAS: [RegExp, string][] = [
@@ -62,7 +63,7 @@ async function lerCom(modelo: string, tipo: string, dados: string, texto: string
   try {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
       method: "POST",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(12_000),
       headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY") ?? "" },
       body: JSON.stringify({
         contents: [{ parts: [{ text: `${PROMPT}\n\nTexto que veio com a imagem:\n${texto.slice(0, 1000)}` },
@@ -86,28 +87,40 @@ async function lerCom(modelo: string, tipo: string, dados: string, texto: string
 }
 
 // Em gift card cada segundo conta: não espera um modelo lento terminar para chamar o próximo.
-// Vale a primeira leitura com o código completo; sem nenhuma, a melhor que sobrar.
-function lerFoto(tipo: string, dados: string, texto: string): Promise<Leitura> {
+// Vale a primeira leitura com o código completo. Um "não é gift card" encerra na hora se o texto também não fala
+// disso; se fala, ou se o código veio incompleto, dá mais 5 s para outro modelo opinar.
+function lerFoto(tipo: string, dados: string, texto: string, falaDeGift: boolean): Promise<Leitura> {
   return new Promise((resolver) => {
+    const fila = [...MODELOS, ...MODELOS];           // todos ocupados: uma segunda volta antes de desistir
     const lidas: Leitura[] = [];
-    let proximo = 0, abertos = 0, acabou = false, relogio = 0;
-    const terminar = (l: Leitura) => { if (!acabou) { acabou = true; clearTimeout(relogio); resolver(l); } };
+    let abertos = 0, falhas = 0, acabou = false, relogio = 0, prazo = 0;
+    const terminar = () => {
+      if (acabou) return;
+      acabou = true;
+      clearTimeout(relogio);
+      clearTimeout(prazo);
+      resolver(lidas.find((l) => l.gift && legivel(l.codigo, l.loja)) ?? lidas.find((l) => l.gift && l.codigo) ?? lidas[0]
+        ?? { gift: false, codigo: "", loja: "", valor: "", falhou: true });
+    };
     const chamar = () => {
       clearTimeout(relogio);
-      if (acabou || proximo >= MODELOS.length) return;
-      const modelo = MODELOS[proximo++];
+      const modelo = acabou ? undefined : fila.shift();
+      if (!modelo) return;
       abertos++;
       lerCom(modelo, tipo, dados, texto).then((l) => {
-        lidas.push(l);
-        if (l.gift && legivel(l.codigo, l.loja)) terminar(l);
-      }).catch(() => chamar()).finally(() => {       // falhou: chama o próximo na hora
         abertos--;
-        if (!abertos && (lidas.length || proximo >= MODELOS.length)) {
-          terminar(lidas.find((l) => l.gift && l.codigo) ?? lidas.find((l) => l.gift) ?? lidas[0]
-            ?? { gift: false, codigo: "", loja: "", valor: "", falhou: true });
-        }
+        lidas.push(l);
+        if ((l.gift && legivel(l.codigo, l.loja)) || (!l.gift && !falaDeGift)) return terminar();
+        if (!prazo) prazo = setTimeout(terminar, 5000) as unknown as number;
+        if (!abertos) chamar();
+      }, () => {
+        abertos--;
+        falhas++;
+        if (!fila.length) { if (!abertos) terminar(); return; }
+        if (falhas === MODELOS.length) relogio = setTimeout(chamar, 2000) as unknown as number;   // respira antes da segunda volta
+        else chamar();
       });
-      relogio = setTimeout(chamar, 2500) as unknown as number;
+      if (fila.length > MODELOS.length) relogio = setTimeout(chamar, 2500) as unknown as number;
     };
     chamar();
   });
@@ -162,8 +175,10 @@ Deno.serve(async (req) => {
   const falaDeGift = /gift\s*card|resgat|epicgames\.com\/redeem/i.test(texto);
   let lido: Leitura = noTexto && falaDeGift
     ? { gift: true, codigo: noTexto, loja: "", valor: "" }
-    : foto ? await lerFoto(foto.tipo, foto.dados, texto) : { gift: false, codigo: "", loja: "", valor: "" };
-  if (lido.falhou && falaDeGift) lido = { ...lido, gift: true };   // sem leitura, mas o texto fala em gift card: avisa assim mesmo
+    : foto ? await lerFoto(foto.tipo, foto.dados, texto, falaDeGift) : { gift: false, codigo: "", loja: "", valor: "" };
+  // Só falar em gift card não basta (o canal comenta sorteios em fotos comuns): sem código lido, o texto tem que ensinar a resgatar
+  const ensinaResgate = /epicgames\.com\/redeem|como resgatar|c[óo]digo (de resgate|pin)/i.test(texto);
+  if (!lido.codigo) lido = { ...lido, gift: ensinaResgate && (lido.gift || !!lido.falhou) };
 
   const loja = lido.loja || (/epicgames|fortnite/i.test(texto) ? "Epic Games" : "");
   const completo = /^[A-Z0-9]{16}$/.test(lido.codigo);             // é o que a extensão exige para resgatar na Epic
