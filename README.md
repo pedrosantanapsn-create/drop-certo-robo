@@ -169,7 +169,7 @@ segredo `GITHUB_TOKEN_ROBO`).
 `main.py` (comandos e fluxo do post) · `robo/` (um módulo por assunto: `fila`, `sugestoes`, `reabastecer`,
 `shopee`, `mercadolivre`, `amazon`, `verificador`, `quedas`, `top`, `alertas`, `rastreio`, `relatorio`,
 `arte`, `video`, `recorte`, `legenda`, `instagram`, `tiktok`, `zernio`, `quadro`…) · `site/` (vitrine,
-admin, quadro, `r.html` dos cliques, `ml.html` da autorização) · `supabase/functions/telegram-robo`.
+admin, quadro, `r.html` dos cliques, `ml.html` da autorização) · `supabase/functions/telegram-robo` · `supabase/functions/gift-aviso`.
 
 
 ### Canais-fonte: ritmo (13/11/2026)
@@ -180,3 +180,14 @@ Leitura a cada 10 min (`CANAIS_MINUTOS`), até 30 ofertas por dia (`CANAIS_MAX_D
 ### Ajudante sem deixar o PC ligado o dia todo (19/11/2026)
 
 `ajudante/acordar/instalar_acordar.bat` (executar como administrador) cria tarefas agendadas que ACORDAM o PC da suspensão em horários marcados (padrão 9h, 13h, 18h, 21h) e abrem o Edge; a extensão atende os pedidos pendentes (guardados por 48 h) e o PC volta a dormir pelo tempo de suspensão do Windows. `remover_acordar.bat` desfaz. Não funciona com o PC desligado nem hibernado em alguns modelos.
+
+
+### Vigia de gift cards (22/12/2026, uso pessoal, extensão 1.6.0)
+
+Fora das ofertas: a extensão deixa um canal do WhatsApp aberto no WhatsApp Web, lê o código que vem na foto e avisa a dona no Telegram na hora. Não passa pelo GitHub Actions, que demoraria minutos. Vem desligado; liga em "Vigia de gift cards", na janelinha da extensão.
+
+- Precisa da função `supabase/functions/gift-aviso` publicada com "Verify JWT" desligado (quem confere é a senha do ajudante) e com os segredos `TELEGRAM_TOKEN` e `GEMINI_API_KEY` nas Edge Functions do Supabase.
+- A conta do WhatsApp do servidor precisa seguir o canal. Quando o robô publica no seu canal, a aba volta sozinha ao canal vigiado e recupera o que saiu nesse intervalo.
+- **Resgate automático** (chave separada): uma tentativa por código em `epicgames.com/redeem`, na conta logada no servidor, e o resultado vai no Telegram. Para e avisa se aparecer verificação anti-robô, login, aceite de termos ou vínculo de outra conta.
+- Risco: os termos da Epic proíbem robôs e ela pode suspender a conta (decisão da dona).
+- O código nunca é gravado nos registros nem no banco do Supabase; os já tentados ficam só no navegador do servidor.

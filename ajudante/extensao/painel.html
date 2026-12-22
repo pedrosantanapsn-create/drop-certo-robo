@@ -10,6 +10,8 @@
   button { margin-top: 8px; padding: 7px 12px; border: 0; border-radius: 6px; background: #2a6df4; color: #fff; font: inherit; cursor: pointer; }
   button.sec { background: #e6e8ee; color: #1b1b1f; }
   .caixa { background: #f3f4f8; border-radius: 8px; padding: 8px 10px; margin-top: 10px; word-break: break-word; }
+  .opcao { font-weight: 400; }
+  .opcao input { width: auto; margin-right: 6px; }
   .peq { font-size: 12px; color: #555; }
 </style>
 </head>
@@ -46,6 +48,16 @@
   <input id="canalWa" type="text" placeholder="Nome do canal (ex.: CertoDrop)" value="CertoDrop">
   <button id="whats" class="sec">Preparar uma postagem sem enviar</button>
   <div class="caixa" id="testeCupons" hidden></div>
+
+  <label for="giftCanal">Vigia de gift cards (canal do WhatsApp)</label>
+  <input id="giftCanal" type="text" placeholder="Nome exato do canal">
+  <label class="opcao"><input id="giftLigado" type="checkbox"> Avisar no Telegram quando sair gift card</label>
+  <label class="opcao"><input id="giftResgatar" type="checkbox"> Resgatar sozinho na Epic Games</label>
+  <p class="peq">Os termos da Epic proíbem robôs e ela pode suspender a conta. Ligue o resgate só se aceitar esse risco.</p>
+  <button id="giftSalvar">Salvar vigia</button>
+  <button id="giftTestar" class="sec">Testar com a última foto</button>
+  <button id="giftEpic" class="sec">Testar a página da Epic</button>
+  <div class="caixa" id="giftEstado" hidden></div>
 
   <p class="peq">O ajudante só funciona com este navegador aberto e logado na sua conta do Mercado Livre.
   Ele não vê nem guarda a senha do Mercado Livre.</p>
