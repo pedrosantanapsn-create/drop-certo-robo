@@ -105,10 +105,11 @@ el("muse").addEventListener("click", () => {
 
 // ---- Vigia de gift cards ----
 async function mostrarGift() {
-  const d = await chrome.storage.local.get(["giftLigado", "giftResgatar", "giftCanal", "giftEstado"]);
+  const d = await chrome.storage.local.get(["giftLigado", "giftResgatar", "giftResgatarXbox", "giftCanal", "giftEstado"]);
   el("giftCanal").value = d.giftCanal || "Suetam";
   el("giftLigado").checked = !!d.giftLigado;
   el("giftResgatar").checked = !!d.giftResgatar;
+  el("giftResgatarXbox").checked = !!d.giftResgatarXbox;
   if (d.giftEstado) { el("giftEstado").hidden = false; el("giftEstado").textContent = d.giftEstado; }
 }
 function pedirGift(msg, aviso) {
@@ -117,12 +118,13 @@ function pedirGift(msg, aviso) {
   chrome.runtime.sendMessage(msg, () => mostrarGift());
 }
 el("giftSalvar").addEventListener("click", () => {
-  if (el("giftResgatar").checked && !el("giftLigado").checked) {
+  if ((el("giftResgatar").checked || el("giftResgatarXbox").checked) && !el("giftLigado").checked) {
     el("giftEstado").hidden = false; el("giftEstado").textContent = "Para resgatar sozinho, ligue também o aviso."; return;
   }
-  pedirGift({ tipo: "giftSalvar", canal: el("giftCanal").value, ligado: el("giftLigado").checked, resgatar: el("giftResgatar").checked },
+  pedirGift({ tipo: "giftSalvar", canal: el("giftCanal").value, ligado: el("giftLigado").checked, resgatar: el("giftResgatar").checked, resgatarXbox: el("giftResgatarXbox").checked },
             el("giftLigado").checked ? "Salvo. Abrindo o canal (até 1 minuto)…" : "Desligando…");
 });
 el("giftTestar").addEventListener("click", () => pedirGift({ tipo: "testarGift" }, "Lendo a última foto do canal (até 1 minuto)…"));
-el("giftEpic").addEventListener("click", () => pedirGift({ tipo: "testarEpic" }, "Abrindo a página de resgate, sem enviar nada…"));
+el("giftEpic").addEventListener("click", () => pedirGift({ tipo: "testarLoja", loja: "epic" }, "Abrindo a página da Epic, sem enviar nada…"));
+el("giftXbox").addEventListener("click", () => pedirGift({ tipo: "testarLoja", loja: "xbox" }, "Abrindo a página do Xbox, sem enviar nada…"));
 mostrarGift();

@@ -188,8 +188,8 @@ Fora das ofertas: a extensão deixa um canal do WhatsApp aberto no WhatsApp Web,
 
 - Precisa da função `supabase/functions/gift-aviso` publicada com "Verify JWT" desligado (quem confere é a senha do ajudante) e com os segredos `TELEGRAM_TOKEN` e `GEMINI_API_KEY` nas Edge Functions do Supabase.
 - A conta do WhatsApp do servidor precisa seguir o canal. Quando o robô publica no seu canal, a aba volta sozinha ao canal vigiado e recupera o que saiu nesse intervalo.
-- O aviso serve para gift card de qualquer loja; o botão leva à página oficial das conhecidas. O resgate automático é só Epic.
+- O aviso serve para gift card de qualquer loja; o botão leva à página oficial das conhecidas. O resgate automático existe para Epic e Xbox, cada um com a sua chave (extensão 1.7.0).
 - Para o aviso ir a um grupo do Telegram: pôr o bot no grupo e gravar o ID em `config`, chave `gift_chat_id`. Se o grupo falhar, vai para a dona.
-- **Resgate automático** (chave separada): uma tentativa por código em `epicgames.com/redeem`, na conta logada no servidor, e o resultado vai no Telegram. Para e avisa se aparecer verificação anti-robô, login, aceite de termos ou vínculo de outra conta.
-- Risco: os termos da Epic proíbem robôs e ela pode suspender a conta (decisão da dona).
+- **Resgate automático** (chave separada): uma tentativa por código em `epicgames.com/redeem` ou `xbox.com/redeem`, na conta logada no servidor, e o resultado vai no Telegram. Para e avisa se aparecer verificação anti-robô, login, aceite de termos, vínculo de outra conta, assinatura ou cobrança.
+- Risco: os termos da Epic proíbem robôs e ela pode suspender a conta; a Microsoft pode encerrar a conta inteira (e-mail, arquivos, jogos e saldo) por violação do contrato (decisão da dona).
 - O código nunca é gravado nos registros nem no banco do Supabase; os já tentados ficam só no navegador do servidor.
