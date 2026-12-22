@@ -1,12 +1,19 @@
 // VIGIA DE GIFT CARDS — uso pessoal, separado das ofertas do Drop Certo. Vem DESLIGADO (liga na janelinha).
 // Deixa um canal do WhatsApp aberto no WhatsApp Web e, quando sai mensagem nova, manda a foto e o texto para a
 // função gift-aviso (Supabase), que lê o código e avisa no Telegram. Se o resgate automático estiver ligado,
-// tenta o código UMA vez em epicgames.com/redeem. Diante de verificação anti-robô ele para e avisa: não contorna.
-// Os termos da Epic proíbem automatizar o uso da conta, por isso o resgate tem uma chave própria.
+// tenta o código UMA vez na página da loja (Epic ou Xbox). Diante de verificação anti-robô ele para e avisa: não contorna.
+// O resgate mexe na conta da pessoa e pode ir contra os termos da loja, por isso cada uma tem uma chave própria.
 
 const GIFT_FUNCAO = SUPABASE + "/functions/v1/gift-aviso";
 const GIFT_CANAL_PADRAO = "Suetam";
-const EPIC_RESGATE = "https://www.epicgames.com/redeem";
+const GIFT_LOJAS = {
+  epic: { nome: "Epic", url: "https://www.epicgames.com/redeem", chave: "giftResgatar", serve: /fortnite|epic/i,
+          codigo: /^[A-Z0-9]{16}$/, pagina: naPaginaEpic, quadros: false },
+  // No Xbox a janela do código pode ser um quadro (iframe) da loja da Microsoft: procura em todos os quadros
+  xbox: { nome: "Xbox", url: "https://www.xbox.com/pt-BR/redeem", chave: "giftResgatarXbox", serve: /xbox|microsoft/i,
+          codigo: /^[A-Z0-9]{25}$/, pagina: naPaginaXbox, quadros: true },
+};
+const lojaDoGift = (texto) => Object.values(GIFT_LOJAS).find((l) => l.serve.test(texto));
 const UM_DIA_MS = 24 * 3600 * 1000;
 
 // ---- Uma coisa de cada vez na aba do WhatsApp (publicar no canal × abrir o canal vigiado) ----
@@ -22,7 +29,7 @@ async function chamarGift(corpo) {
   if (!r.ok) throw new Error("a função gift-aviso respondeu " + r.status);
   return r.json();
 }
-const avisarGift = (texto, botao) => chamarGift({ acao: "avisar", texto, botao: !!botao });
+const avisarGift = (texto, loja) => chamarGift({ acao: "avisar", texto, botao: !!loja, loja: loja || "" });
 
 // Avisos que não podem virar chuva de mensagem: no máximo um de cada tipo por dia
 async function avisarUmaVezPorDia(tipo, texto) {
@@ -250,76 +257,146 @@ function naPaginaEpic(acao, codigo, textoAntes) {
 }
 // ---------------------------------------------------------------------------------------------
 
-async function olharEpic(tabId, acao, codigo, textoAntes) {
+
+// ---- Roda DENTRO da página de resgate do Xbox (em cada quadro dela). Mesmo combinado da Epic. ----
+function naPaginaXbox(acao, codigo, textoAntes) {
+  const topo = window === window.top;
+  if (!topo && (innerWidth < 250 || innerHeight < 200)) return { estado: "nada" };      // quadros invisíveis de login e medição
+  const visivel = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== "hidden"; };
+  const rotulo = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+  const parado = (b) => b.disabled || b.getAttribute("aria-disabled") === "true";
+  const texto = (document.body && document.body.innerText) || "";
+  const botoes = [...document.querySelectorAll("button, [role='button'], input[type='submit'], a")].filter(visivel);
+  if ([...document.querySelectorAll("iframe")].some((f) => { const r = f.getBoundingClientRect();
+    return r.width > 60 && r.height > 60 && visivel(f) && /hcaptcha|arkoselabs|funcaptcha|recaptcha|challenges\.cloudflare/i.test(f.src || ""); })) return { estado: "verificacao" };
+  if (/^login\./i.test(location.hostname) || [...document.querySelectorAll("input[type='password']")].some(visivel)
+      || (topo && botoes.some((b) => /^(sign in|entrar|iniciar sess[ãa]o)$/i.test(rotulo(b))))) return { estado: "login" };
+
+  const campo = [...document.querySelectorAll("input")].filter((i) => visivel(i) && /^(text|tel|)$/i.test(i.getAttribute("type") || "") && !i.closest("header, nav"))
+    .find((i) => /c[óo]digo|code|25/i.test([i.name, i.id, i.placeholder, i.getAttribute("aria-label")].join(" ")));
+  const avancar = botoes.find((b) => /^(avan[çc]ar|next|pr[óo]ximo|seguinte)$/i.test(rotulo(b)) && b.tagName !== "A");
+  if (acao === "olhar") {
+    if (campo && avancar) return { estado: "pronto", texto };
+    const abrir = topo && !window.__dcAbriu && botoes.find((b) => /^(resgatar agora|redeem now)$/i.test(rotulo(b)));
+    if (abrir) { window.__dcAbriu = true; abrir.click(); }                              // só abre a janela do código
+    return { estado: "carregando", texto };
+  }
+  if (acao === "escrever") {
+    if (!campo) return { estado: "semCampo" };
+    campo.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(campo, codigo.match(/.{5}/g).join("-"));
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
+    campo.dispatchEvent(new Event("change", { bubbles: true }));
+    return { estado: campo.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase() === codigo ? "escrito" : "semCampo" };
+  }
+  if (acao === "enviar") {
+    if (!campo || !avancar || parado(avancar)) return { estado: "botaoParado" };
+    avancar.click();
+    return { estado: "enviado" };
+  }
+  const antes = new Set(String(textoAntes || "").split("\n").map((l) => l.trim()));
+  const novo = texto.split("\n").map((l) => l.trim()).filter((l) => l && !antes.has(l)).join("\n").slice(0, 600);
+  if (/already (been )?(redeemed|used)|j[áa] (foi )?(resgatad|usad|utilizad)/i.test(novo)) return { estado: "usado", novo };
+  if (/too many|muitas tentativas|try again later|tente novamente mais tarde/i.test(novo)) return { estado: "limite", novo };
+  if (/region|country|regi[ãa]o|pa[íi]s/i.test(novo) && /not|n[ãa]o|can't|cannot/i.test(novo)) return { estado: "regiao", novo };
+  if (/invalid|inv[áa]lid|incorret|incorrect|n[ãa]o (foi )?encontr|not found|check (the|your) code|verifique (o|seu) c[óo]digo|n[ãa]o funcion|didn't work|something went wrong|algo deu errado/i.test(novo)) return { estado: "invalido", novo };
+  // Assinatura ou cobrança: a decisão é da pessoa, mesmo que o código seja bom
+  if (/assinatura|subscri|renova|renew|forma de pagamento|payment method|cobran[çc]a|cobrad|charged/i.test(novo)) return { estado: "pagamento", novo };
+  const confirmar = novo && botoes.find((b) => /^(confirmar|confirm)$/i.test(rotulo(b)) && !parado(b));
+  if (confirmar) { confirmar.click(); return { estado: "confirmou", novo }; }
+  if (/success|sucesso|foi adicionad|foram adicionad|has been added|was added|tudo pronto|all set|parab[ée]ns|congratulations/i.test(novo)) return { estado: "resgatado", novo };
+  return { estado: "esperando", novo };
+}
+// ---------------------------------------------------------------------------------------------
+
+// Com vários quadros, vale a resposta mais importante
+const ORDEM_ESTADOS = ["verificacao", "login", "usado", "limite", "regiao", "invalido", "pagamento", "confirmou", "resgatado",
+                       "pronto", "escrito", "enviado", "esperando", "botaoParado", "semCampo", "carregando", "nada"];
+async function olharLoja(loja, tabId, acao, codigo, textoAntes) {
   try {
-    const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: naPaginaEpic, args: [acao, codigo || "", textoAntes || ""] });
-    return (r && r.result) || { estado: "carregando" };
+    if (/^https:\/\/login\./i.test((await chrome.tabs.get(tabId)).url || "")) return { estado: "login" };
+    const respostas = (await chrome.scripting.executeScript({ target: { tabId, allFrames: loja.quadros }, func: loja.pagina, args: [acao, codigo || "", textoAntes || ""] }))
+      .map((r) => r && r.result).filter(Boolean);
+    if (!respostas.length) return { estado: "carregando" };
+    const melhor = respostas.sort((a, b) => ORDEM_ESTADOS.indexOf(a.estado) - ORDEM_ESTADOS.indexOf(b.estado))[0];
+    return Object.assign({}, melhor, { texto: respostas.map((r) => r.texto || "").join("\n") });
   } catch (_) { return { estado: "carregando" }; }     // a página está trocando de endereço
 }
 
-async function abrirEpic() {
-  const { giftAbaEpic } = await ler(["giftAbaEpic"]);
-  if (giftAbaEpic) { try { await chrome.tabs.remove(giftAbaEpic); } catch (_) { /* já fechada */ } }   // sobra da vez anterior
-  const aba = await chrome.tabs.create({ url: EPIC_RESGATE, active: false });
-  await guardar({ giftAbaEpic: aba.id });
+async function abrirLoja(loja) {
+  const { giftAbaLoja } = await ler(["giftAbaLoja"]);
+  if (giftAbaLoja) { try { await chrome.tabs.remove(giftAbaLoja); } catch (_) { /* já fechada */ } }   // sobra da vez anterior
+  const aba = await chrome.tabs.create({ url: loja.url, active: false });
+  await guardar({ giftAbaLoja: aba.id });
   const fim = Date.now() + 30000;
   let r = { estado: "carregando" }, seguidas = 0;
   while (Date.now() < fim) {
     await dormir(300);
-    r = await olharEpic(aba.id, "olhar");
+    r = await olharLoja(loja, aba.id, "olhar");
     if (r.estado === "pronto" && ++seguidas >= 2) break;             // duas olhadas iguais: a página assentou
     if (r.estado === "verificacao" || r.estado === "login") { if (++seguidas >= 4) break; }
     else if (r.estado === "carregando") seguidas = 0;
   }
-  return { tabId: aba.id, estado: r.estado, texto: r.texto || "" };
+  return { loja, tabId: aba.id, estado: r.estado, texto: r.texto || "" };
 }
 
-const fecharEpic = async (tabId) => { try { await chrome.tabs.remove(tabId); } catch (_) { /* já fechada */ } await chrome.storage.local.remove("giftAbaEpic"); };
+const fecharLoja = async (tabId) => { try { await chrome.tabs.remove(tabId); } catch (_) { /* já fechada */ } await chrome.storage.local.remove("giftAbaLoja"); };
 
 // Uma única tentativa por código. A aba só fica aberta quando a pessoa precisa terminar.
-async function resgatarNaEpic(codigo, abaPronta) {
+async function resgatarNaLoja(loja, codigo, abaPronta) {
   const { giftTentados = [] } = await ler(["giftTentados"]);
   if (giftTentados.includes(codigo)) return { estado: "repetido" };
   await guardar({ giftTentados: [...giftTentados, codigo].slice(-200) });
-  const epic = await (abaPronta || abrirEpic());
-  if (epic.estado !== "pronto") return { estado: epic.estado === "carregando" ? "naoAbriu" : epic.estado };
-  let r = await olharEpic(epic.tabId, "escrever", codigo);
-  if (r.estado !== "escrito") return { estado: r.estado === "verificacao" || r.estado === "login" ? r.estado : "naoAbriu" };
-  for (let i = 0; i < 10; i++) {                     // o botão pode levar um instante para acender
+  const aba = await (abaPronta || abrirLoja(loja));
+  const parou = (r) => ({ estado: r.estado === "verificacao" || r.estado === "login" ? r.estado : "naoAbriu" });
+  if (aba.estado !== "pronto") return parou(aba);
+  let r = await olharLoja(loja, aba.tabId, "escrever", codigo);
+  if (r.estado !== "escrito") return parou(r);
+  for (let i = 0; i < 40; i++) {                     // o botão pode levar um instante para acender (o Xbox confere o código antes)
     await dormir(200);
-    r = await olharEpic(epic.tabId, "enviar");
+    r = await olharLoja(loja, aba.tabId, "enviar");
     if (r.estado !== "botaoParado") break;
   }
-  if (r.estado !== "enviado") return { estado: r.estado === "verificacao" || r.estado === "login" ? r.estado : "naoAbriu" };
+  const RECUSAS = ["usado", "invalido", "regiao", "limite"];
+  if (r.estado === "botaoParado") {                  // não acendeu: a página pode já ter recusado o código
+    r = await olharLoja(loja, aba.tabId, "resultado", "", aba.texto);
+    if (!RECUSAS.includes(r.estado)) return { estado: "naoAbriu" };
+    await fecharLoja(aba.tabId);
+    return r;
+  }
+  if (r.estado !== "enviado") return parou(r);
   const fim = Date.now() + 40000;
   let confirmacoes = 0;
   while (Date.now() < fim) {
     await dormir(700);
-    r = await olharEpic(epic.tabId, "resultado", "", epic.texto);
+    r = await olharLoja(loja, aba.tabId, "resultado", "", aba.texto);
     if (r.estado === "confirmou" && ++confirmacoes >= 4) break;
-    if (!["confirmou", "esperando", "carregando"].includes(r.estado)) break;
+    if (!["confirmou", "esperando", "carregando", "nada"].includes(r.estado)) break;
   }
-  if (["resgatado", "usado", "invalido", "regiao", "limite"].includes(r.estado)) await fecharEpic(epic.tabId);
-  else if (!["verificacao", "login"].includes(r.estado)) r.estado = "semResposta";
+  if (r.estado === "resgatado" || RECUSAS.includes(r.estado)) await fecharLoja(aba.tabId);
+  else if (!["verificacao", "login", "pagamento"].includes(r.estado)) r.estado = "semResposta";
   return r;
 }
 
-const RESULTADOS_EPIC = {
-  resgatado: "✅ Resgatado na sua conta da Epic. Confira o saldo na conta.",
+const RESULTADOS_GIFT = {
+  resgatado: "✅ Resgatado na sua conta. Confira o saldo.",
   usado: "❌ O código já tinha sido usado por outra pessoa.",
-  invalido: "❌ A Epic não aceitou o código. Pode ser erro de leitura: confira na foto e tente você mesmo.",
-  regiao: "❌ A Epic recusou por causa do país ou da moeda da conta.",
-  limite: "⏸️ A Epic pediu para esperar antes de tentar de novo. Tente você mesmo mais tarde.",
+  invalido: "❌ A loja não aceitou o código. Pode ser erro de leitura: confira na foto e tente você mesmo.",
+  regiao: "❌ A loja recusou por causa do país ou da moeda da conta.",
+  limite: "⏸️ A loja pediu para esperar antes de tentar de novo. Tente você mesmo mais tarde.",
   verificacao: "✋ Apareceu uma verificação anti-robô e eu parei. Abra a página de resgate e termine você.",
-  login: "🔑 A conta da Epic saiu no navegador do servidor. Resgate pelo celular e entre de novo na conta lá.",
+  login: "🔑 A conta saiu no navegador do servidor. Resgate pelo celular e entre de novo na conta lá.",
+  pagamento: "✋ A loja falou em assinatura ou cobrança e eu parei antes de confirmar. A página ficou aberta no servidor para você decidir.",
   naoAbriu: "⚠️ Não consegui usar a página de resgate. Resgate você pelo botão.",
-  semResposta: "⚠️ Enviei o código, mas não entendi a resposta da Epic. Confira o saldo na conta; a página ficou aberta no servidor.",
+  semResposta: "⚠️ Enviei o código, mas não entendi a resposta da loja. Confira o saldo na conta; a página ficou aberta no servidor.",
 };
 
 async function novaMensagemDoCanal(m) {
-  const { giftResgatar } = await ler(["giftResgatar"]);
-  // O texto já fala em gift card: vai abrindo a página enquanto a foto é lida, para ganhar tempo
-  const adiantar = giftResgatar && /gift\s*card|resgat|epicgames\.com\/redeem/i.test(m.texto) ? abrirEpic() : null;
+  const ligadas = await ler(Object.values(GIFT_LOJAS).map((l) => l.chave));
+  // O texto já fala em gift card de uma loja ligada: vai abrindo a página enquanto a foto é lida, para ganhar tempo
+  const provavel = /gift\s*card|resgat|\/redeem/i.test(m.texto) ? lojaDoGift(m.texto) : null;
+  const adiantar = provavel && ligadas[provavel.chave] ? abrirLoja(provavel) : null;
+  const desistir = async () => { if (adiantar) await fecharLoja((await adiantar).tabId); };
   let lido;
   try { lido = await chamarGift({ acao: "ler", canal: m.canal, texto: m.texto, imagem: m.imagem }); }
   catch (e) {
@@ -327,33 +404,35 @@ async function novaMensagemDoCanal(m) {
     lido = {};
   }
   if (lido.gift) await guardar({ ultimo: "gift card avisado (canal " + m.canal + ")", ultimoQuando: Date.now() });
-  const daEpic = /fortnite|epic/i.test(lido.loja || m.texto);      // a loja lida na foto manda: não gasta tentativa com código de outra loja
-  if (!(giftResgatar && lido.gift && lido.completo && daEpic)) {
-    if (adiantar) await fecharEpic((await adiantar).tabId);
-    return;
-  }
-  const r = await resgatarNaEpic(lido.codigo, adiantar);
-  if (r.estado === "repetido") { if (adiantar) await fecharEpic((await adiantar).tabId); return; }
-  const resposta = r.novo && r.estado !== "resgatado" ? "\nResposta da Epic: " + r.novo.replace(/\s+/g, " ").slice(0, 200) : "";
-  await avisarGift("🎁 Resgate automático:\n" + (RESULTADOS_EPIC[r.estado] || RESULTADOS_EPIC.semResposta) + resposta, r.estado !== "resgatado" && r.estado !== "usado");
+  const loja = lojaDoGift(lido.loja || m.texto);      // a loja lida na foto manda: não gasta tentativa com código de outra loja
+  if (!(lido.gift && loja && ligadas[loja.chave] && loja.codigo.test(lido.codigo || ""))) { await desistir(); return; }
+  if (adiantar && loja !== provavel) await desistir();
+  const r = await resgatarNaLoja(loja, lido.codigo, loja === provavel ? adiantar : null);
+  if (r.estado === "repetido") { if (loja === provavel) await desistir(); return; }
+  const resposta = r.novo && r.estado !== "resgatado" ? "\nResposta da loja: " + r.novo.replace(/\s+/g, " ").slice(0, 200) : "";
+  await avisarGift("🎁 Resgate automático (" + loja.nome + "):\n" + (RESULTADOS_GIFT[r.estado] || RESULTADOS_GIFT.semResposta) + resposta,
+                   r.estado !== "resgatado" && r.estado !== "usado" ? loja.nome : "");
 }
 
-// Uma vez por dia confere se a conta da Epic continua logada, para não descobrir só na hora do gift card
-async function conferirEpic() {
-  const { giftLigado, giftResgatar, giftEpicConferida = 0 } = await ler(["giftLigado", "giftResgatar", "giftEpicConferida"]);
-  if (!giftLigado || !giftResgatar || Date.now() - giftEpicConferida < UM_DIA_MS) return;
-  await guardar({ giftEpicConferida: Date.now() });
-  const epic = await abrirEpic();
-  await fecharEpic(epic.tabId);
-  if (epic.estado === "login") await avisarUmaVezPorDia("epic", "🔑 A conta da Epic saiu no navegador do servidor. Entre de novo em epicgames.com por lá para o resgate automático voltar a funcionar.");
+// Uma vez por dia confere se as contas continuam logadas, para não descobrir só na hora do gift card
+async function conferirContas() {
+  const { giftLigado, giftContasConferidas = 0, ...ligadas } = await ler(["giftLigado", "giftContasConferidas", ...Object.values(GIFT_LOJAS).map((l) => l.chave)]);
+  const lojas = Object.values(GIFT_LOJAS).filter((l) => ligadas[l.chave]);
+  if (!giftLigado || !lojas.length || Date.now() - giftContasConferidas < UM_DIA_MS) return;
+  await guardar({ giftContasConferidas: Date.now() });
+  for (const loja of lojas) {
+    const aba = await abrirLoja(loja);
+    await fecharLoja(aba.tabId);
+    if (aba.estado === "login") await avisarUmaVezPorDia(loja.nome, "🔑 A conta " + loja.nome + " saiu no navegador do servidor. Entre de novo por lá para o resgate automático voltar a funcionar.");
+  }
 }
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== "olhar") return;
-  vigiarNaVez().then(filaDoGift(conferirEpic));
+  vigiarNaVez().then(filaDoGift(conferirContas));
 });
 
-// Uma mensagem de cada vez: duas ao mesmo tempo disputariam a mesma aba da Epic
+// Uma mensagem de cada vez: duas ao mesmo tempo disputariam a mesma aba da loja
 let vezDoGift = Promise.resolve();
 function filaDoGift(tarefa) {
   return () => { vezDoGift = vezDoGift.then(tarefa).catch((e) => guardar({ ultimoErro: "Gift card: " + String(e).slice(0, 150), ultimoErroQuando: Date.now() })); return vezDoGift; };
@@ -375,7 +454,7 @@ chrome.runtime.onMessage.addListener((msg, de, responder) => {
     return true;                                     // resposta só no fim: mantém a extensão acordada até lá
   }
   if (msg.tipo === "giftSalvar") {
-    guardar({ giftLigado: !!msg.ligado, giftResgatar: !!msg.resgatar, giftCanal: String(msg.canal || "").trim() || GIFT_CANAL_PADRAO })
+    guardar({ giftLigado: !!msg.ligado, giftResgatar: !!msg.resgatar, giftResgatarXbox: !!msg.resgatarXbox, giftCanal: String(msg.canal || "").trim() || GIFT_CANAL_PADRAO })
       .then(vigiarNaVez).then(responder);
     return true;
   }
@@ -396,12 +475,21 @@ chrome.runtime.onMessage.addListener((msg, de, responder) => {
     });
     return true;
   }
-  if (msg.tipo === "testarEpic") {                   // só confere se está logada e se achou o campo; não envia nada
+  if (msg.tipo === "testarLoja" && GIFT_LOJAS[msg.loja]) {   // só confere se está logada e se achou o campo; não envia nada
     filaDoGift(async () => {
-      const epic = await abrirEpic();
-      await fecharEpic(epic.tabId);
-      await guardar({ giftEstado: "Teste da Epic: " + ({ pronto: "conta logada e campo do código encontrado.", login: "a conta não está logada neste navegador.",
-        verificacao: "apareceu verificação anti-robô; o resgate automático pararia aqui." }[epic.estado] || "não achei o campo do código na página.") });
+      const loja = GIFT_LOJAS[msg.loja];
+      const aba = await abrirLoja(loja);
+      let quadros = "";
+      if (aba.estado === "carregando") {              // não achou: mostra de onde vêm os quadros, para corrigir com um print
+        try {
+          const [q] = await chrome.scripting.executeScript({ target: { tabId: aba.tabId }, func: () => [...document.querySelectorAll("iframe")]
+            .filter((f) => f.getBoundingClientRect().width > 200).map((f) => { try { return new URL(f.src).hostname; } catch (_) { return "sem endereço"; } }).join(", ") });
+          quadros = (q && q.result) || "nenhum";
+        } catch (_) { quadros = "página não respondeu"; }
+      }
+      await fecharLoja(aba.tabId);
+      await guardar({ giftEstado: "Teste do resgate " + loja.nome + ": " + ({ pronto: "conta logada e campo do código encontrado.", login: "a conta não está logada neste navegador.",
+        verificacao: "apareceu verificação anti-robô; o resgate automático pararia aqui." }[aba.estado] || "não achei o campo do código na página. Quadros: " + quadros + ".") });
     })().then(() => responder({ ok: true }));
     return true;
   }
