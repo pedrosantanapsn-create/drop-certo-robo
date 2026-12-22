@@ -80,13 +80,21 @@ GEMINI_SKILL = _env("GEMINI_SKILL", "criador-videos-drop-certo-v6")
 GEMINI_PROMPT = _env("GEMINI_PROMPT", "faca em video. Produto: {nome}. Preço: {preco}.")
 # Quem faz os vídeos de IA pelo ajudante: "muse" (muse.ai, grátis) ou "gemini" (precisa da assinatura)
 VIDEO_IA = (_env("VIDEO_IA", "muse") or "muse").strip().lower()
-MUSE_VIDEOS_DIA = min(int(_env("MUSE_VIDEOS_DIA", "2") or 2), 6)      # o Muse faz 6 clipes de 10 s por dia; formato B gasta 3
+MUSE_VIDEOS_DIA = min(int(_env("MUSE_VIDEOS_DIA", "3") or 3), 6)      # o Muse faz 6 clipes de 10 s por dia; formato B gasta 3
 MUSE_INTERVALO_H = float(_env("MUSE_INTERVALO_H", "3") or 3)
 MUSE_CONVERSA = _env("MUSE_CONVERSA", "")  # vazio = conversa nova a cada vídeo (funciona e não mistura produtos)
-MUSE_FORMATO = (_env("MUSE_FORMATO", "B") or "B").strip().upper()[:1]
-MUSE_PROMPT = _env("MUSE_PROMPT", "Use a skill Drop Certo — Vídeos de Achados. Formato {formato}. Produto: {nome}. "
-                   "Preço: {preco}. A foto do produto está em anexo. Sem narração: só música e efeitos. "
-                   "Junte os clipes num vídeo só e me entregue o vídeo final.")
+MUSE_FORMATO = (_env("MUSE_FORMATO", "A") or "A").strip().upper()[:1]   # A = 10 s (a pedido, 21/12/2026: o de 30 s ficou arrastado)
+MUSE_PROMPT = _env("MUSE_PROMPT", "Use a skill Drop Certo — Vídeos de Achados. Formato {formato}: UM vídeo de 10 segundos. "
+                   "Produto: {nome}. Preço: {preco}. A foto do produto está em anexo. {estilo} "
+                   "Ritmo rápido: cena nova a cada 2 segundos, nenhum texto parado mais de 2 segundos, preço só nos 3 segundos finais, "
+                   "termine com 'Link na bio • dropcerto.tech'. Sem narração: só música e efeitos. Me entregue o vídeo final.")
+# Estilos de vídeo de 10 s: o robô alterna um por vídeo, para comparar qual dá mais visualização
+MUSE_ESTILOS = [
+    ("carimbo", "Estilo CARIMBO DIRETO: gancho 'Olha o que eu achei' em movimento, 3 cortes rápidos de detalhes reais do produto, e o preço bate na tela como carimbo com o mascote reagindo."),
+    ("adivinha", "Estilo ADIVINHA O PREÇO: comece com o texto 'Adivinha o preço?' sobre o produto, mostre 2 detalhes rápidos, contagem '3, 2, 1' e revele o preço como carimbo; texto pequeno 'Acertou? Comenta'."),
+    ("motivos", "Estilo 3 MOTIVOS: texto '3 motivos pra querer esse' e três cortes rápidos numerados 1, 2, 3, cada um com um detalhe real e visível do produto (duas palavras cada), depois o preço carimbado."),
+    ("mascote", "Estilo MASCOTE APRESENTA: o mascote do Drop Certo entra correndo, aponta para o produto com o texto 'Achado do dia', dois cortes do produto, e o mascote faz cara de surpresa quando o preço carimba na tela."),
+]
 # Páginas de links de outros criadores usadas só como IDEIA de produto (o produto é procurado na Shopee com o seu link)
 PAGINAS_FONTE = [u.strip() for u in _env("PAGINAS_FONTE", "https://eusoubarone.link/yt").split(",") if u.strip()]
 PAGINAS_HORAS = float(_env("PAGINAS_HORAS", "2") or 2)

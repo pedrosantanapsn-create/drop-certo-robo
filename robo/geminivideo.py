@@ -82,12 +82,19 @@ def pedir(produto, foto: Path, legenda: str) -> bool:
     quem = gerador()
     marca = f"[pedido DC-{dia['dia']}-{dia['n'] + 1}-{int(time.time()) % 10000}]"
     if quem == "muse":
-        prompt = config.MUSE_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "", formato=config.MUSE_FORMATO)
+        try:
+            rodizio = int((supabase.ler_config("muse_estilo") or {}).get("valor") or 0)
+        except (TypeError, ValueError):
+            rodizio = 0
+        estilo_nome, estilo = config.MUSE_ESTILOS[rodizio % len(config.MUSE_ESTILOS)]
+        supabase.gravar_config("muse_estilo", str(rodizio + 1))
+        prompt = config.MUSE_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "", formato=config.MUSE_FORMATO,
+                                           estilo=estilo)
         prompt += " " + marca
     else:
         prompt = config.GEMINI_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "")
     criado = ajudante.pedir(f"gv:{dia['dia']}:{dia['n'] + 1}", url,
-                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome, "gerador": quem, "marca": marca, "conversa": config.MUSE_CONVERSA,
+                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome, "gerador": quem, "marca": marca, "estilo": estilo_nome if quem == "muse" else "", "conversa": config.MUSE_CONVERSA,
                              "preco": produto.preco, "legenda": legenda}, loja=LOJA)
     if criado:
         dia["n"] += 1
@@ -136,6 +143,8 @@ def publicar(pedido: dict, avisar) -> None:
                 falas = musevoz.falas_do_video(final, pasta, nome, preco)
                 com_voz = musevoz.colocar_voz(final, falas, pasta, pasta / "muse_voz.mp4")
                 final = com_voz
+                if dados.get("estilo"):
+                    status.append(f"• Estilo do vídeo: {dados['estilo']}")
                 status.append("• Voz Kokoro: " + " / ".join(f for _, f in falas)[:300])
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Voz: não consegui pôr ({str(erro)[:120]}) — saiu só com a música")

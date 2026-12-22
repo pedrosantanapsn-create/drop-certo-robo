@@ -44,8 +44,9 @@ def falas_do_video(arquivo: Path, pasta: Path, nome: str = "", preco: float | No
             "(no máximo 2,5 palavras por segundo de espaço até a próxima fala). Uma fala para cada texto novo que aparece "
             "na tela, começando no segundo em que o texto aparece. Fale o preço por extenso (ex.: 'três mil e quinhentos "
             "reais'). Use só o que está escrito na tela ou no produto/preço acima: não invente marca, especificação, "
-            "desconto nem avaliação. A última fala deve ser exatamente: '" + FINAL + "'. "
-            'Responda só JSON: {"falas": [{"inicio": 0.3, "texto": "..."}]}')}]
+            "desconto nem avaliação. A última fala deve ser exatamente: '" + (FINAL if dur >= 15 else "Link na bio!") + "'. "
+            + ("O vídeo é curto: no máximo 4 falas de até 4 palavras. " if dur < 15 else "")
+            + 'Responda só JSON: {"falas": [{"inicio": 0.3, "texto": "..."}]}')}]
         for t, q in _quadros(arquivo, pasta):
             partes.append({"text": f"Quadro em {t:.1f} s:"})
             partes.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(q.read_bytes()).decode()}})
@@ -63,6 +64,14 @@ def falas_do_video(arquivo: Path, pasta: Path, nome: str = "", preco: float | No
             return falas
     except Exception as erro:  # noqa: BLE001
         print("Muse (falas pelo Gemini):", repr(erro)[:200])
+    if dur < 15:                                   # vídeo curto (10 s): só três falas rápidas
+        curto = [(0.2, "Olha esse achado!")]
+        if preco:
+            from .redes import por_extenso
+            reais, centavos = int(preco), round((preco - int(preco)) * 100)
+            curto.append((dur * 0.62, f"Só {por_extenso(reais)}" + (f" e {por_extenso(centavos)}" if centavos else " reais") + "!"))
+        curto.append((dur - 1.6, "Link na bio!"))
+        return curto
     # reserva: fala padrão distribuída no vídeo
     padrao = [(0.3, "Olha o que eu achei!")]
     if nome:
