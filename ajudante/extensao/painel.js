@@ -102,3 +102,27 @@ el("muse").addEventListener("click", () => {
       : "Muse: " + ((r && r.erro) || "sem resposta") + (r && r.etapa ? " [etapa: " + r.etapa + "]" : "");
   });
 });
+
+// ---- Vigia de gift cards ----
+async function mostrarGift() {
+  const d = await chrome.storage.local.get(["giftLigado", "giftResgatar", "giftCanal", "giftEstado"]);
+  el("giftCanal").value = d.giftCanal || "Suetam";
+  el("giftLigado").checked = !!d.giftLigado;
+  el("giftResgatar").checked = !!d.giftResgatar;
+  if (d.giftEstado) { el("giftEstado").hidden = false; el("giftEstado").textContent = d.giftEstado; }
+}
+function pedirGift(msg, aviso) {
+  el("giftEstado").hidden = false;
+  el("giftEstado").textContent = aviso;
+  chrome.runtime.sendMessage(msg, () => mostrarGift());
+}
+el("giftSalvar").addEventListener("click", () => {
+  if (el("giftResgatar").checked && !el("giftLigado").checked) {
+    el("giftEstado").hidden = false; el("giftEstado").textContent = "Para resgatar sozinho, ligue também o aviso."; return;
+  }
+  pedirGift({ tipo: "giftSalvar", canal: el("giftCanal").value, ligado: el("giftLigado").checked, resgatar: el("giftResgatar").checked },
+            el("giftLigado").checked ? "Salvo. Abrindo o canal (até 1 minuto)…" : "Desligando…");
+});
+el("giftTestar").addEventListener("click", () => pedirGift({ tipo: "testarGift" }, "Lendo a última foto do canal (até 1 minuto)…"));
+el("giftEpic").addEventListener("click", () => pedirGift({ tipo: "testarEpic" }, "Abrindo a página de resgate, sem enviar nada…"));
+mostrarGift();

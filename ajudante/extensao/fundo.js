@@ -11,6 +11,7 @@ const MAX_TENTATIVAS = 3;
 const PAUSA_ENTRE_LINKS_MS = 20000;
 
 let trabalhando = false;
+importScripts("gift.js");                      // vigia de gift cards (uso pessoal, vem desligado)
 
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("olhar", { periodInMinutes: 1 }));
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create("olhar", { periodInMinutes: 1 }));
@@ -980,7 +981,13 @@ async function naPaginaWhatsApp(canal, texto, dataUrl, enviar) {
 }
 // ---------------------------------------------------------------------------------------------
 
+// Espera a vez na aba e, depois de publicar, devolve o WhatsApp ao canal que o vigia de gift cards observa
 async function publicarWhatsApp(canal, texto, imagem, enviar) {
+  try { return await naVezDoWhatsApp(() => publicarNaAba(canal, texto, imagem, enviar)); }
+  finally { if (enviar) vigiarNaVez(); }
+}
+
+async function publicarNaAba(canal, texto, imagem, enviar) {
   if (!texto.trim()) return { erro: "pedido sem texto", etapa: "início" };
   let dataUrl = "";
   if (imagem) { try { dataUrl = await imagemComoDataUrl(imagem); } catch (_) { dataUrl = ""; } }   // sem foto, vai só o texto
