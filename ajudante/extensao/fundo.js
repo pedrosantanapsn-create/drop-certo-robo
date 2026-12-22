@@ -662,32 +662,58 @@ async function naPaginaMuse(prompt, dataUrl, enviar) {
   const ate = async (fn, limite) => { const fim = Date.now() + limite; while (Date.now() < fim) { const v = fn(); if (v) return v; await esperar(300); } return null; };
   const caixa = await ate(() => [...document.querySelectorAll('textarea')].find(visivel), 30000);
   if (!caixa) return { erro: "não achei a caixa de mensagem do Muse (pediu login?)", etapa: "caixa", login: /login|entrar|signin/i.test(location.href) };
+  // a "área" é o bloco em volta da caixa que contém os botões (anexar, ditar, enviar) — vale para qualquer idioma do Muse
+  let area = caixa.parentElement;
+  for (let i = 0; i < 7 && area.parentElement && area.querySelectorAll("button").length < 2; i++) area = area.parentElement;
+  const rotulo = (b) => (b.getAttribute("aria-label") || b.title || b.innerText || "").trim();
+  const botoes = () => [...area.querySelectorAll("button")].filter(visivel);
+  const deRemover = () => botoes().filter((b) => /remov|remove|excluir|delete/i.test(rotulo(b)));
   const escrever = (t) => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(caixa, t);
     caixa.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  const anexos = () => document.querySelectorAll('button[aria-label="Remover anexo"]').length;
-  const limpar = async () => { escrever(""); for (const b of document.querySelectorAll('button[aria-label="Remover anexo"]')) { b.click(); await esperar(300); } };
+  const limpar = async () => { escrever(""); for (const b of deRemover()) { b.click(); await esperar(300); } };
   await limpar();
+  await esperar(500);
 
-  // 1) foto do produto pelo campo de arquivo (o botão "Anexar arquivo" usa esse campo)
-  const blob = await (await fetch(dataUrl)).blob();
-  const arquivo = new File([blob], "produto.jpg", { type: blob.type || "image/jpeg" });
+  // 1) foto do produto: campo de arquivo; se não pegar, colar (Ctrl+V) ou arrastar
+  const [cab, b64] = dataUrl.split(",");
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const tipo = (cab.match(/data:([^;]+)/) || [])[1] || "image/jpeg";
+  const arquivo = new File([bytes], "produto.jpg", { type: tipo });
+  const transf = () => { const d = new DataTransfer(); d.items.add(arquivo); return d; };
+  const antes = botoes().length, imgsAntes = area.querySelectorAll("img").length;
+  const temFoto = () => deRemover().length > 0 || botoes().length > antes || area.querySelectorAll("img").length > imgsAntes;
+  let foto = null;
   const campo = document.querySelector('input[type="file"]');
-  if (!campo) return { erro: "não achei onde anexar a foto no Muse", etapa: "foto" };
-  const d = new DataTransfer(); d.items.add(arquivo);
-  campo.files = d.files;
-  campo.dispatchEvent(new Event("change", { bubbles: true }));
-  if (!(await ate(() => anexos() > 0, 15000))) return { erro: "o Muse não aceitou a foto do produto", etapa: "foto" };
-  await esperar(3000);                             // tempo de a foto subir
+  if (campo) {
+    campo.files = transf().files;
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
+    campo.dispatchEvent(new Event("change", { bubbles: true }));
+    foto = await ate(temFoto, 12000);
+  }
+  if (!foto) {
+    caixa.focus();
+    caixa.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transf(), bubbles: true, cancelable: true }));
+    foto = await ate(temFoto, 8000);
+  }
+  if (!foto) {
+    for (const t of ["dragenter", "dragover", "drop"]) caixa.dispatchEvent(new DragEvent(t, { dataTransfer: transf(), bubbles: true, cancelable: true }));
+    foto = await ate(temFoto, 8000);
+  }
+  if (!foto) return { erro: "o Muse não aceitou a foto do produto (botões na caixa: " + botoes().map(rotulo).join(" | ").slice(0, 120) + "; campo de arquivo: " + (campo ? "sim" : "não") + ")", etapa: "foto" };
+  await esperar(4000);                             // tempo de a foto subir
 
   // 2) texto do pedido
+  const comFoto = botoes();
   escrever(prompt);
-  await esperar(700);
+  await esperar(900);
   if (!enviar) { setTimeout(() => { limpar(); }, 20000); return { ok: true, preparado: true }; }
 
-  // 3) enviar
-  const botao = await ate(() => [...document.querySelectorAll('button[aria-label="Enviar"]')].find((b) => visivel(b) && !b.disabled), 15000);
+  // 3) enviar: botão "Enviar"/"Send"; senão, o botão que apareceu depois de escrever; senão, Enter
+  const botao = await ate(() => botoes().find((b) => /^(enviar|send)/i.test(rotulo(b)) && !b.disabled)
+                              || botoes().find((b) => !comFoto.includes(b) && !b.disabled), 15000);
   if (botao) botao.click();
   else { caixa.focus(); for (const t of ["keydown", "keyup"]) caixa.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); }
   const foi = await ate(() => !caixa.value.trim() || /\/thread\/[0-9a-f-]{20,}/.test(location.pathname), 20000);
@@ -707,7 +733,7 @@ async function naPaginaMuseOlhar() {
 async function naPaginaMuseBaixar() {
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
   const fechar = async () => {
-    const b = [...document.querySelectorAll('[role="dialog"] button')].find((x) => x.getAttribute("aria-label") === "Fechar");
+    const b = [...document.querySelectorAll('[role="dialog"] button')].find((x) => /^(fechar|close)$/i.test((x.getAttribute("aria-label") || "").trim()));
     if (b) b.click(); else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await esperar(800);
   };
