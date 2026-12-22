@@ -43,32 +43,61 @@ async function chatDaDona(): Promise<string> {
   return String(linhas[0]?.valor ?? "");
 }
 
-async function lerFoto(tipo: string, dados: string, texto: string): Promise<Leitura> {
-  const nada = { gift: false, codigo: "", loja: "", valor: "", falhou: true };
-  for (const modelo of MODELOS) {
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: "POST",
-        signal: AbortSignal.timeout(12_000),
-        headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY") ?? "" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `${PROMPT}\n\nTexto que veio com a imagem:\n${texto.slice(0, 1000)}` },
-                               { inline_data: { mime_type: tipo, data: dados } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" },
-        }),
-      });
-      if (!r.ok) continue;
-      const partes = (await r.json()).candidates?.[0]?.content?.parts ?? [];
-      const lido = JSON.parse(partes.map((p: { text?: string }) => p.text ?? "").join("").replace(/^```(?:json)?|```$/gm, ""));
-      return {
-        gift: lido.gift === true,
-        codigo: String(lido.codigo ?? "").toUpperCase().replace(/[^A-Z0-9?]/g, "").slice(0, 40),
-        loja: String(lido.loja ?? "").slice(0, 60),
-        valor: String(lido.valor ?? "").slice(0, 30),
-      };
-    } catch { /* ocupado ou resposta torta: tenta o próximo modelo */ }
+async function lerCom(modelo: string, tipo: string, dados: string, texto: string): Promise<Leitura> {
+  const inicio = Date.now();
+  let situacao = "sem resposta";                     // vai para o registro sem o código, só para saber quem está lento
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: "POST",
+      signal: AbortSignal.timeout(20_000),
+      headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY") ?? "" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `${PROMPT}\n\nTexto que veio com a imagem:\n${texto.slice(0, 1000)}` },
+                             { inline_data: { mime_type: tipo, data: dados } }] }],
+        generationConfig: { temperature: 0, responseMimeType: "application/json" },
+      }),
+    });
+    situacao = String(r.status);
+    if (!r.ok) throw new Error(situacao);
+    const partes = (await r.json()).candidates?.[0]?.content?.parts ?? [];
+    const lido = JSON.parse(partes.map((p: { text?: string }) => p.text ?? "").join("").replace(/^```(?:json)?|```$/gm, ""));
+    return {
+      gift: lido.gift === true,
+      codigo: String(lido.codigo ?? "").toUpperCase().replace(/[^A-Z0-9?]/g, "").slice(0, 40),
+      loja: String(lido.loja ?? "").slice(0, 60),
+      valor: String(lido.valor ?? "").slice(0, 30),
+    };
+  } finally {
+    console.log(`leitura ${modelo}: ${situacao} em ${Date.now() - inicio} ms`);
   }
-  return nada;
+}
+
+// Em gift card cada segundo conta: não espera um modelo lento terminar para chamar o próximo.
+// Vale a primeira leitura com o código completo; sem nenhuma, a melhor que sobrar.
+function lerFoto(tipo: string, dados: string, texto: string): Promise<Leitura> {
+  return new Promise((resolver) => {
+    const lidas: Leitura[] = [];
+    let proximo = 0, abertos = 0, acabou = false, relogio = 0;
+    const terminar = (l: Leitura) => { if (!acabou) { acabou = true; clearTimeout(relogio); resolver(l); } };
+    const chamar = () => {
+      clearTimeout(relogio);
+      if (acabou || proximo >= MODELOS.length) return;
+      const modelo = MODELOS[proximo++];
+      abertos++;
+      lerCom(modelo, tipo, dados, texto).then((l) => {
+        lidas.push(l);
+        if (l.gift && /^[A-Z0-9]{16}$/.test(l.codigo)) terminar(l);
+      }).catch(() => chamar()).finally(() => {       // falhou: chama o próximo na hora
+        abertos--;
+        if (!abertos && (lidas.length || proximo >= MODELOS.length)) {
+          terminar(lidas.find((l) => l.gift && l.codigo) ?? lidas.find((l) => l.gift) ?? lidas[0]
+            ?? { gift: false, codigo: "", loja: "", valor: "", falhou: true });
+        }
+      });
+      relogio = setTimeout(chamar, 2500) as unknown as number;
+    };
+    chamar();
+  });
 }
 
 async function telegram(texto: string, foto?: { tipo: string; dados: string }, botao = false): Promise<boolean> {
