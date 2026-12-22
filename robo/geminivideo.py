@@ -80,12 +80,14 @@ def pedir(produto, foto: Path, legenda: str) -> bool:
     url = supabase.enviar_imagem(foto, f"gemini_{int(time.time())}.jpg")
     nome = " ".join((produto.nome or "").split())[:90]
     quem = gerador()
+    marca = f"[pedido DC-{dia['dia']}-{dia['n'] + 1}-{int(time.time()) % 10000}]"
     if quem == "muse":
         prompt = config.MUSE_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "", formato=config.MUSE_FORMATO)
+        prompt += " " + marca
     else:
         prompt = config.GEMINI_PROMPT.format(nome=nome, preco=formatar_preco(produto.preco) or "")
     criado = ajudante.pedir(f"gv:{dia['dia']}:{dia['n'] + 1}", url,
-                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome, "gerador": quem,
+                            {"skill": config.GEMINI_SKILL, "prompt": prompt, "nome": produto.nome, "gerador": quem, "marca": marca, "conversa": config.MUSE_CONVERSA,
                              "preco": produto.preco, "legenda": legenda}, loja=LOJA)
     if criado:
         dia["n"] += 1

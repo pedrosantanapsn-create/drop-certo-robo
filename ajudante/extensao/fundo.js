@@ -571,7 +571,7 @@ async function videoGemini() {
     let res;
     const ehMuse = dados.gerador === "muse";
     if (ehMuse) await guardar({ estado: "Muse: preparando o vídeo de " + String(dados.nome || "").slice(0, 40) + "…" });
-    try { res = ehMuse ? await prepararMuse({ prompt: dados.prompt, imagem: p.url }, true)
+    try { res = ehMuse ? await prepararMuse({ prompt: dados.prompt, imagem: p.url, conversa: dados.conversa }, true)
                        : await prepararGemini({ skill: dados.skill, prompt: dados.prompt, imagem: p.url }, true); }
     catch (e) { res = { erro: String(e).slice(0, 160) }; }
     if (!res.ok) {
@@ -580,7 +580,7 @@ async function videoGemini() {
       await guardar({ ultimoErro: quem + ": " + (res.erro || ""), ultimoErroQuando: Date.now() });
       return;
     }
-    await guardar({ gv: { id: p.id, tabId: res.tabId, inicio: Date.now(), dados } });
+    await guardar({ gv: { id: p.id, tabId: res.tabId, inicio: Date.now(), dados, antes: res.antes || [] } });
     return;
   }
   // Já tem um vídeo sendo gerado: ficou pronto?
@@ -651,7 +651,8 @@ async function videoGemini() {
 // MUSE (muse.ai, da Meta) — mesmo caminho do Gemini: nova conversa, foto do produto, pedido à skill
 // "Drop Certo — Vídeos de Achados", espera o vídeo e devolve ao robô (o robô põe a voz Kokoro).
 // =============================================================================================
-const MUSE = "https://muse.ai/thread/new";
+// A skill do Muse vale na conversa em que foi criada: o ajudante trabalha sempre nessa conversa.
+const MUSE = "https://muse.ai/thread/958817d9-0dc1-4221-ab64-fa2d68338d2f";
 const MUSE_LIMITE_MS = 25 * 60 * 1000;           // vídeo de 30 s (3 clipes) pode levar uns 10 a 15 min
 const MUSE_ESTAVEL_MS = 90 * 1000;               // depois que o vídeo aparece, espera 90 s sem novidade (clipes extras)
 
@@ -668,6 +669,8 @@ async function naPaginaMuse(prompt, dataUrl, enviar) {
   const rotulo = (b) => (b.getAttribute("aria-label") || b.title || b.innerText || "").trim();
   const botoes = () => [...area.querySelectorAll("button")].filter(visivel);
   const deRemover = () => botoes().filter((b) => /remov|remove|excluir|delete/i.test(rotulo(b)));
+  await esperar(2500);                             // a conversa antiga termina de carregar
+  const antes = [...document.querySelectorAll('[data-hatch-video-wrapper]')].map((v) => v.getAttribute("aria-label") || "");
   const escrever = (t) => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(caixa, t);
     caixa.dispatchEvent(new Event("input", { bubbles: true }));
@@ -683,8 +686,8 @@ async function naPaginaMuse(prompt, dataUrl, enviar) {
   const tipo = (cab.match(/data:([^;]+)/) || [])[1] || "image/jpeg";
   const arquivo = new File([bytes], "produto.jpg", { type: tipo });
   const transf = () => { const d = new DataTransfer(); d.items.add(arquivo); return d; };
-  const antes = botoes().length, imgsAntes = area.querySelectorAll("img").length;
-  const temFoto = () => deRemover().length > 0 || botoes().length > antes || area.querySelectorAll("img").length > imgsAntes;
+  const nBotoes = botoes().length, imgsAntes = area.querySelectorAll("img").length;
+  const temFoto = () => deRemover().length > 0 || botoes().length > nBotoes || area.querySelectorAll("img").length > imgsAntes;
   let foto = null;
   const campo = document.querySelector('input[type="file"]');
   if (campo) {
@@ -716,17 +719,22 @@ async function naPaginaMuse(prompt, dataUrl, enviar) {
                               || botoes().find((b) => !comFoto.includes(b) && !b.disabled), 15000);
   if (botao) botao.click();
   else { caixa.focus(); for (const t of ["keydown", "keyup"]) caixa.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); }
-  const foi = await ate(() => !caixa.value.trim() || /\/thread\/[0-9a-f-]{20,}/.test(location.pathname), 20000);
+  const foi = await ate(() => !caixa.value.trim(), 20000);
   if (!foi) return { erro: "cliquei em enviar mas a mensagem não saiu", etapa: "enviar" };
-  return { ok: true };
+  return { ok: true, antes };
 }
 
 // ---- Roda DENTRO do Muse: quantos vídeos já apareceram na conversa? ----
-async function naPaginaMuseOlhar() {
-  const videos = [...document.querySelectorAll('[data-hatch-video-wrapper]')];
-  const area = document.querySelector('[role="region"][aria-label="Conversa"]') || document.querySelector("main") || document.body;
+async function naPaginaMuseOlhar(marca, antes) {
+  // só valem os vídeos DESTE pedido: os que vêm depois da nossa mensagem (marca) ou, se ela já saiu da tela, os que não existiam antes
+  const todos = [...document.querySelectorAll('[data-hatch-video-wrapper]')];
+  const meu = marca ? [...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 && (e.textContent || "").includes(marca)).pop() : null;
+  const novos = todos.filter((v) => meu ? !!(meu.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING)
+                                        : !(antes || []).includes(v.getAttribute("aria-label") || ""));
+  novos.forEach((v) => v.setAttribute("data-dc-novo", "1"));
+  const area = document.querySelector('[role="region"]') || document.querySelector("main") || document.body;
   const texto = (area.innerText || "").replace(/\s+/g, " ").trim().slice(-500);
-  return { n: videos.length, nomes: videos.map((v) => (v.getAttribute("aria-label") || "").slice(0, 80)), texto };
+  return { n: novos.length, texto };
 }
 
 // ---- Roda DENTRO do Muse: abre cada vídeo, pega o mais longo (o juntado) e devolve o arquivo ----
@@ -738,7 +746,7 @@ async function naPaginaMuseBaixar() {
     await esperar(800);
   };
   let melhor = null;
-  for (const w of [...document.querySelectorAll('[data-hatch-video-wrapper]')]) {
+  for (const w of [...document.querySelectorAll('[data-hatch-video-wrapper][data-dc-novo]')]) {
     w.scrollIntoView({ block: "center" });
     await esperar(600);
     w.click();
@@ -761,9 +769,9 @@ async function naPaginaMuseBaixar() {
 
 async function prepararMuse(d, enviar) {
   const dataUrl = await imagemComoDataUrl(d.imagem);
-  const aba = await chrome.tabs.create({ url: MUSE, active: true });
+  const aba = await chrome.tabs.create({ url: d.conversa || MUSE, active: true });
   await esperarCarregar(aba.id, 45000);
-  await dormir(5000);
+  await dormir(6000);
   const atual = await chrome.tabs.get(aba.id);
   if (!/^https:\/\/muse\.ai\//.test(atual.url || "")) {
     try { await chrome.tabs.remove(aba.id); } catch (_) { /* já fechada */ }
@@ -783,7 +791,7 @@ async function prepararMuse(d, enviar) {
 async function acompanharMuse(gv, fechar) {
   let olhar;
   try {
-    const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaMuseOlhar });
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: gv.tabId }, func: naPaginaMuseOlhar, args: [(gv.dados || {}).marca || "", gv.antes || []] });
     olhar = (r && r.result) || { n: 0, texto: "" };
   } catch (e) {
     await responder(gv.id, { status: "erro", erro: "Muse: a aba do vídeo foi fechada (" + String(e).slice(0, 80) + ")" });
