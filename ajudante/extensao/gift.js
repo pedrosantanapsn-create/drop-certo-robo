@@ -327,7 +327,7 @@ async function novaMensagemDoCanal(m) {
     lido = {};
   }
   if (lido.gift) await guardar({ ultimo: "gift card avisado (canal " + m.canal + ")", ultimoQuando: Date.now() });
-  const daEpic = /fortnite|epic/i.test((lido.loja || "") + " " + m.texto);
+  const daEpic = /fortnite|epic/i.test(lido.loja || m.texto);      // a loja lida na foto manda: não gasta tentativa com código de outra loja
   if (!(giftResgatar && lido.gift && lido.completo && daEpic)) {
     if (adiantar) await fecharEpic((await adiantar).tabId);
     return;
