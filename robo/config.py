@@ -90,10 +90,10 @@ MUSE_PROMPT = _env("MUSE_PROMPT", "Use a skill Drop Certo — Vídeos de Achados
                    "termine com 'Link na bio • dropcerto.tech'. Sem narração: só música e efeitos. Me entregue o vídeo final.")
 # Estilos de vídeo de 10 s: o robô alterna um por vídeo, para comparar qual dá mais visualização
 MUSE_ESTILOS = [
-    ("carimbo", "Estilo CARIMBO DIRETO: gancho 'Olha o que eu achei' em movimento, 3 cortes rápidos de detalhes reais do produto, e o preço bate na tela como carimbo com o mascote reagindo."),
-    ("adivinha", "Estilo ADIVINHA O PREÇO: comece com o texto 'Adivinha o preço?' sobre o produto, mostre 2 detalhes rápidos, contagem '3, 2, 1' e revele o preço como carimbo; texto pequeno 'Acertou? Comenta'."),
-    ("motivos", "Estilo 3 MOTIVOS: texto '3 motivos pra querer esse' e três cortes rápidos numerados 1, 2, 3, cada um com um detalhe real e visível do produto (duas palavras cada), depois o preço carimbado."),
-    ("mascote", "Estilo MASCOTE APRESENTA: o mascote do Drop Certo entra correndo, aponta para o produto com o texto 'Achado do dia', dois cortes do produto, e o mascote faz cara de surpresa quando o preço carimba na tela."),
+    ("achado-relampago", "Estilo ACHADO RELÂMPAGO: gancho 'Olha o que eu achei' em movimento, fundo vibrante, 3 cortes rápidos de detalhes reais do produto, e o preço bate na tela como carimbo."),
+    ("mascote-apresentador", "Estilo MASCOTE-APRESENTADOR: o mascote do Drop Certo aparece pequeno no canto, sem falar, aponta para o produto, reage surpreso ao preço e segura uma plaquinha com o preço."),
+    ("showcase-360", "Estilo SHOWCASE FLUTUANTE: o produto flutua e gira devagar num fundo sólido vibrante, com zoom macro em 2 detalhes que aparecem na foto; não invente partes do produto que a foto não mostra. Preço carimbado no final."),
+    ("adivinha-o-preco", "Estilo ADIVINHA O PREÇO: comece com o texto 'Adivinha o preço?' sobre o produto, mostre 2 detalhes rápidos, contagem '3, 2, 1' e revele o preço como carimbo; texto pequeno 'Acertou? Comenta'."),
 ]
 # Páginas de links de outros criadores usadas só como IDEIA de produto (o produto é procurado na Shopee com o seu link)
 PAGINAS_FONTE = [u.strip() for u in _env("PAGINAS_FONTE", "https://eusoubarone.link/yt").split(",") if u.strip()]
