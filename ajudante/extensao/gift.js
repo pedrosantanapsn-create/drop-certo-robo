@@ -277,8 +277,10 @@ function naPaginaXbox(acao, codigo, textoAntes) {
   const avancar = botoes.find((b) => /^(avan[çc]ar|next|pr[óo]ximo|seguinte)$/i.test(rotulo(b)) && b.tagName !== "A");
   if (acao === "olhar") {
     if (campo && avancar) return { estado: "pronto", texto };
-    const abrir = topo && !window.__dcAbriu && botoes.find((b) => /^(resgatar agora|redeem now)$/i.test(rotulo(b)));
-    if (abrir) { window.__dcAbriu = true; abrir.click(); }                              // só abre a janela do código
+    // Abre a janela do código. Um clique antes de a página terminar de carregar se perde: sem janela em 4 s, clica de novo
+    const janela = [...document.querySelectorAll("iframe, [role='dialog']")].some((j) => { const r = j.getBoundingClientRect(); return r.width > 250 && r.height > 200 && visivel(j); });
+    const abrir = topo && !janela && Date.now() - (window.__dcAbriu || 0) > 4000 && botoes.find((b) => /^(resgatar agora|redeem now)\b/i.test(rotulo(b)));
+    if (abrir) { window.__dcAbriu = Date.now(); abrir.click(); }
     return { estado: "carregando", texto };
   }
   if (acao === "escrever") {
