@@ -134,8 +134,9 @@ TIKTOK_RODAPE = _env("TIKTOK_RODAPE", "📲 Ofertas na hora — Telegram: @DropC
                                       "os dois links em dropcerto.tech")
 WHATSAPP_LINK = _env("WHATSAPP_LINK", "https://whatsapp.com/channel/0029Vb8wBtz4IBhHQGjEYG46")   # canal do WhatsApp (convite público)
 
-# --- Vídeo "Top 5" (terça, quinta e domingo às 20h; prévia às 19h) ---
+# --- Vídeo "Top 5" (todo dia às 12h e às 20h; prévia uma hora antes) ---
 VIDEO_TOP = _env_bool("VIDEO_TOP", True)
+TOP_POR_DIA = min(max(int(_env("TOP_POR_DIA", "2") or 2), 1), 2)   # 1 = só o das 20h (como era até 22/12/2026)
 
 # --- Top do dia no canal (21h) ---
 TOP_DO_DIA = _env_bool("TOP_DO_DIA", True)
