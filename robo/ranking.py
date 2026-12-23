@@ -74,8 +74,15 @@ CATEGORIAS = {
 GRUPOS_TECNOLOGIA = {"perifericos", "pc", "audio"}
 
 
+CHAVE_TEMAS = "ranking_temas"      # lista de temas pesquisados (tendências), usada antes do rodízio fixo
+MAX_TEMAS = 40
+_fora_da_tecnologia: set[str] = set()     # temas pesquisados que não são de informática
+
+
 def _e_tecnologia(palavra: str) -> bool:
     """Busca de informática? (só nelas vale o filtro que tira cozinha/ferramentas)"""
+    if palavra in _fora_da_tecnologia:
+        return False
     for grupo, opcoes in CATEGORIAS.items():
         if any(o[0] == palavra for o in opcoes):
             return grupo in GRUPOS_TECNOLOGIA
@@ -136,6 +143,65 @@ def escolher_categoria(grupo: str) -> tuple[str, str, int | None]:
             return palavra, titulo, teto
     usadas = [h.get("palavra") for h in historico]
     return min(opcoes, key=lambda o: max((i for i, u in enumerate(usadas) if u == o[0]), default=-1))
+
+
+def _tema_valido(t) -> dict | None:
+    """Confere um tema vindo de fora (pesquisa ou /tema). Devolve o tema limpo ou None."""
+    if not isinstance(t, dict):
+        return None
+    palavra = re.sub(r"\s+", " ", str(t.get("palavra") or "")).strip().lower()
+    titulo = re.sub(r"\s+", " ", str(t.get("titulo") or "")).strip() or palavra
+    if not (3 <= len(palavra) <= 40 and len(titulo) <= 45) or re.search(r"[<>{}\\]|https?:", palavra + titulo):
+        return None
+    try:
+        teto = float(t["teto"]) if t.get("teto") not in (None, "", 0) else None
+    except (TypeError, ValueError):
+        return None
+    if teto is not None and not 10 <= teto <= 5000:
+        return None
+    return {"palavra": palavra, "titulo": titulo, "teto": teto, "tecnologia": bool(t.get("tecnologia", True)),
+            "origem": str(t.get("origem") or "pesquisa")[:20]}
+
+
+def temas() -> list[dict]:
+    return [v for v in (_tema_valido(t) for t in _ler(CHAVE_TEMAS, [])) if v]
+
+
+def adicionar_temas(novos: list, origem: str = "pesquisa") -> int:
+    """Põe temas no fim da lista (sem repetir palavra). Devolve quantos entraram."""
+    lista = temas()
+    ja = {t["palavra"] for t in lista}
+    entrou = 0
+    for n in novos:
+        v = _tema_valido({**n, "origem": origem} if isinstance(n, dict) else n)
+        if v and v["palavra"] not in ja:
+            lista.append(v)
+            ja.add(v["palavra"])
+            entrou += 1
+    supabase.gravar_config(CHAVE_TEMAS, json.dumps(lista[-MAX_TEMAS:], ensure_ascii=False))
+    return entrou
+
+
+def _tirar_tema(palavra: str) -> None:
+    supabase.gravar_config(CHAVE_TEMAS, json.dumps([t for t in temas() if t["palavra"] != palavra],
+                                                   ensure_ascii=False))
+
+
+def _proximo_tema() -> dict | None:
+    """Primeiro tema pesquisado que não virou Top 5 nas últimas semanas."""
+    historico = _ler(CHAVE_HISTORICO, [])
+    recentes = {h.get("palavra") for h in historico[-(SEMANAS_SEM_REPETIR * len(DIAS) * len(turnos())):]}
+    for t in temas():
+        if t["palavra"] not in recentes:
+            return t
+    return None
+
+
+def _buscar_itens(categoria: tuple, modo: str) -> tuple[str, list[dict]]:
+    itens = buscar_custo(categoria[0], categoria[2], []) if modo == "custo" else []
+    if len(itens) < 3:
+        modo, itens = "avaliados", buscar_produtos(categoria[0], categoria[2])
+    return modo, itens
 
 
 def _parecidos(a: str, b: str) -> bool:
@@ -484,8 +550,17 @@ def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
     return base + (f" até R$ {int(teto)}" if teto else "")
 
 
+def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
+    """Primeira frase falada: curta, para prender nos 2 primeiros segundos. O critério completo do ranking
+    continua escrito na capa e na legenda (CDC art. 37: o consumidor vê como a lista foi feita)."""
+    ate = f" até {int(teto)} reais" if teto else ""
+    if modo == "custo":
+        return f"{quantos} {titulo}{ate} com bom custo-benefício."
+    return f"{quantos} {titulo}{ate} com nota alta de quem comprou."
+
+
 def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], enviar,
-             reservado: bool, modo: str = "avaliados") -> list[str]:
+             reservado: bool, modo: str = "avaliados", origem: str = "pedido") -> list[str]:
     """Monta o vídeo e publica. Devolve as linhas de status."""
     status: list[str] = []
     pasta = Path(tempfile.mkdtemp(prefix="top5_"))
@@ -522,12 +597,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         criterio = CRITERIOS.get(modo, CRITERIOS["avaliados"])
         capa = arte.cena_ranking_capa(titulo_video, f"Ranking {criterio}", pasta / "capa.png")
         cenas = [(capa, 1.3)]
-        if modo == "custo":
-            falas = [f"Os {len(itens)} {titulo} com melhor custo-benefício"
-                     + (f" até {int(teto)} reais" if teto else "") + f", {criterio}."]
-        else:
-            falas = [f"Os {len(itens)} {titulo} mais bem avaliados" + (f" até {int(teto)} reais" if teto else "")
-                     + f", {criterio}."]
+        falas = [_abertura(len(itens), titulo, teto, modo)]
         for pos in range(len(itens), 0, -1):
             item, nome = itens[pos - 1], curtos[pos - 1]
             cenas.append((arte.cena_ranking_item(pos, nome, item["preco"], item.get("nota"), item.get("vendas"),
@@ -603,7 +673,10 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                 pass
         relatorio.registrar_post(f"Top {len(itens)} {titulo_video}", None,
                                  config.CANAL_ID or config.SITE_URL, status)
-        historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje()}])[-80:]
+        historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje(), "modo": modo,
+                                                   "origem": origem, "titulo": titulo_video[:60],
+                                                   "ig": _id_zernio(status, "Instagram"),
+                                                   "tt": _id_zernio(status, "TikTok")}])[-80:]
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(historico))
         try:
             from . import alertas
@@ -633,6 +706,10 @@ def se_for_hora(enviar) -> bool:
     if not (config.VIDEO_TOP and supabase.ativo()):
         return False
     fez = False
+    try:
+        medir(enviar)
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Top 5 medição: {str(erro)[:160]}")
     for turno in turnos():
         try:
             fez = _turno_se_for_hora(turno, enviar) or fez
@@ -662,11 +739,20 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
         return False
     if not estado:
         grupo = dias[agora.weekday()]
-        categoria = escolher_categoria(grupo)
-        modo = "custo" if len(_ler(CHAVE_HISTORICO, [])) % 2 == 0 else "avaliados"   # alterna os formatos
-        itens = buscar_custo(categoria[0], categoria[2], []) if modo == "custo" else []
-        if len(itens) < 3:
-            modo, itens = "avaliados", buscar_produtos(categoria[0], categoria[2])
+        modo_da_vez = "custo" if len(_ler(CHAVE_HISTORICO, [])) % 2 == 0 else "avaliados"   # alterna os formatos
+        itens, origem, tecnologia = [], "rodizio", True
+        tema = _proximo_tema()
+        if tema:                         # tema pesquisado (tendência) primeiro; sai da lista mesmo se não der certo
+            _tirar_tema(tema["palavra"])
+            if not tema["tecnologia"]:
+                _fora_da_tecnologia.add(tema["palavra"])
+            categoria = (tema["palavra"], tema["titulo"], tema["teto"])
+            modo, itens = _buscar_itens(categoria, modo_da_vez)
+            origem, tecnologia = tema["origem"], tema["tecnologia"]
+        if len(itens) < 3:               # sem tema, ou o tema não achou produtos: rodízio fixo
+            categoria = escolher_categoria(grupo)
+            modo, itens = _buscar_itens(categoria, modo_da_vez)
+            origem, tecnologia = "rodizio", True
         if len(itens) < 3:
             supabase.gravar_config(chave_estado, json.dumps({"data": _hoje(), "fase": "sem_produtos"}))
             marcar_proximo(agora + timedelta(hours=5))
@@ -674,20 +760,130 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
                    "Fica para a próxima.")
             return False
         supabase.gravar_config(chave_estado, json.dumps({"data": _hoje(), "fase": "previa", "categoria": categoria,
-                                                         "itens": itens, "modo": modo}, ensure_ascii=False))
+                                                         "itens": itens, "modo": modo, "origem": origem,
+                                                         "tecnologia": tecnologia}, ensure_ascii=False))
         hora_post = agora.replace(hour=hora_do_post, minute=0, second=0, microsecond=0)
         supabase.gravar_config(chave_proximo, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
-        enviar(_previa(categoria, itens, modo, hora_do_post))
+        enviar(_previa(categoria, itens, modo, hora_do_post)
+               + ("\n(tema da lista de pesquisa)" if origem != "rodizio" else ""))
         return True
     if estado.get("fase") == "previa":
         supabase.gravar_config(chave_estado, json.dumps({**estado, "fase": "postado"}, ensure_ascii=False))
         marcar_proximo(agora + timedelta(hours=5))
         palavra, titulo, teto = estado["categoria"]
+        if estado.get("tecnologia") is False:
+            _fora_da_tecnologia.add(palavra)
         publicar(palavra, titulo, teto, estado["itens"], enviar, reservado=True,
-                 modo=estado.get("modo", "avaliados"))
+                 modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"))
         return True
     marcar_proximo(agora + timedelta(hours=5))
     return False
+
+
+# ---------------------------------------------------------------------------
+# Medição: visualizações de cada Top 5 (Zernio), para saber quais temas rendem
+# ---------------------------------------------------------------------------
+CHAVE_MEDIDO = "ranking_medido"
+MEDIR_DEPOIS_DIAS, MEDIR_ATE_DIAS = 2, 10
+
+
+def _id_zernio(status: list[str], rede: str) -> str:
+    """Id do post no Zernio, tirado da linha de status ('• Instagram: Reels publicado ✅ via Zernio published 66ab…')."""
+    for linha in status:
+        if linha.startswith(f"• {rede}") and "✅" in linha:
+            ultimo = linha.split()[-1]          # o id é a última palavra da linha
+            return ultimo if re.fullmatch(r"[0-9A-Za-z_-]{12,40}", ultimo) else ""
+    return ""
+
+
+def _metricas(post_id: str) -> dict | None:
+    """{views, curtidas, envios} do post; None = ainda não disponível. Levanta PermissionError se o plano não dá acesso."""
+    from . import zernio
+    r = requests.get(f"{zernio.API}/analytics", headers=zernio.cabecalhos(), params={"postId": post_id}, timeout=30)
+    if r.status_code == 402:
+        raise PermissionError(zernio.erro(r))
+    if r.status_code != 200:
+        return None
+    a = (r.json() or {}).get("analytics") or {}
+    if a.get("views") is None and a.get("impressions") is None:
+        return None
+    return {"views": int(a.get("views") or a.get("impressions") or 0), "curtidas": int(a.get("likes") or 0),
+            "envios": int(a.get("shares") or 0)}
+
+
+def medir(enviar=None) -> int:
+    """Uma vez por dia: lê as visualizações dos Top 5 de 2 a 10 dias atrás. Devolve quantos foram medidos."""
+    from . import zernio
+    if not (supabase.ativo() and zernio.ativo()):
+        return 0
+    marca = str((supabase.ler_config(CHAVE_MEDIDO) or {}).get("valor", ""))
+    if marca in (_hoje(), "sem_acesso"):
+        return 0
+    supabase.gravar_config(CHAVE_MEDIDO, _hoje())
+    hoje = datetime.now(FUSO).date()
+    historico, medidos = _ler(CHAVE_HISTORICO, []), 0
+    for h in historico:
+        try:
+            idade = (hoje - datetime.strptime(str(h.get("data")), "%Y-%m-%d").date()).days
+        except ValueError:
+            continue
+        if not MEDIR_DEPOIS_DIAS <= idade <= MEDIR_ATE_DIAS:
+            continue
+        for rede in ("ig", "tt"):
+            if not h.get(rede):
+                continue
+            try:
+                m = _metricas(h[rede])
+            except PermissionError as erro:
+                supabase.gravar_config(CHAVE_MEDIDO, "sem_acesso")
+                if enviar:
+                    enviar("📊 Top 5: o Zernio não liberou as visualizações neste plano "
+                           f"({str(erro)[:80]}). A medição fica desligada; o resto segue normal.")
+                return medidos
+            except Exception as erro:  # noqa: BLE001
+                print(f"::warning::Top 5 medição: {str(erro)[:120]}")
+                continue
+            if m:
+                h[f"{rede}_views"], h[f"{rede}_curtidas"], h[f"{rede}_envios"] = m["views"], m["curtidas"], m["envios"]
+                medidos += 1
+    if medidos:
+        atual = _ler(CHAVE_HISTORICO, [])         # outro Top 5 pode ter entrado enquanto media
+        por_chave = {(h.get("palavra"), h.get("data")): h for h in historico}
+        supabase.gravar_config(CHAVE_HISTORICO, json.dumps(
+            [{**h, **{k: v for k, v in por_chave.get((h.get("palavra"), h.get("data")), {}).items()
+                      if k.endswith(("_views", "_curtidas", "_envios"))}} for h in atual], ensure_ascii=False))
+    return medidos
+
+
+def resumo_temas() -> str:
+    """/temas — fila de temas pesquisados e o resultado dos últimos Top 5."""
+    linhas = ["🗂️ Temas na fila do Top 5 (usados antes do rodízio fixo):"]
+    fila_temas = temas()
+    linhas += [f"{i}. {t['titulo']}" + (f" até R$ {int(t['teto'])}" if t["teto"] else "") + f" · {t['origem']}"
+               for i, t in enumerate(fila_temas, 1)] or ["(vazia: o robô usa o rodízio fixo)"]
+    linhas += ["", "📊 Últimos Top 5 (visualizações no Instagram · TikTok):"]
+    ultimos = _ler(CHAVE_HISTORICO, [])[-14:]
+    for h in reversed(ultimos):
+        ig = h.get("ig_views", "–")
+        tt = h.get("tt_views", "–")
+        linhas.append(f"{str(h.get('data', ''))[5:]} · {h.get('titulo') or h.get('palavra')} · {ig} · {tt}")
+    linhas += ["", "Pôr um tema: /tema mouse sem fio até 120", "Os números aparecem 2 dias depois do post."]
+    return "\n".join(linhas)
+
+
+def tema_do_comando(texto: str) -> str:
+    """/tema mouse sem fio até 120"""
+    m = re.search(r"(?:at[eé]|ate|<=?)\s*r?\$?\s*(\d+)", texto, re.I)
+    palavra = re.sub(r"(?:at[eé]|ate|<=?)\s*r?\$?\s*\d+", "", texto, flags=re.I).strip()
+    if not palavra:
+        return "Use assim: /tema mouse sem fio até 120"
+    tema = {"palavra": palavra, "titulo": palavra, "teto": float(m.group(1)) if m else None,
+            "tecnologia": bool(sugestoes.RE_TECNOLOGIA.search(palavra) or sugestoes.RE_HARDWARE.search(palavra))}
+    if not _tema_valido(tema):
+        return "Não entendi o tema. Use até 40 letras e um preço entre 10 e 5000."
+    if not adicionar_temas([tema], origem="pedido"):
+        return f"\"{palavra}\" já está na fila."
+    return f"✅ \"{palavra}\" entrou na fila de temas do Top 5. Veja a fila com /temas."
 
 
 def cancelar() -> str:

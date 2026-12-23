@@ -78,6 +78,7 @@ Comandos:
 /site link + preco: — coloca SÓ no site (quando o post saiu sem preço)
 /custo fone com dongle até 300 — vídeo Top 5 de custo-benefício (ficha técnica + preço + nota)
 /video_top fone bluetooth até 100 — vídeo "Top 5" na hora · /cancelar_top cancela o próximo do dia
+/tema mouse sem fio até 120 — põe um tema na fila do Top 5 · /temas mostra a fila e as visualizações
 /musica (mande o áudio) · /musicas · /tirar_musica N — músicas de fundo dos vídeos
 /cupom CODIGO descrição — cupom no canal com passo a passo; "hora: 00:00" agenda (/cupom sozinho = modelo)
 /cupons — cupons agendados · /cancelar_cupom CODIGO
@@ -908,6 +909,10 @@ def tratar(mensagem: dict) -> None:
             telegram.enviar_texto(chat_id, f"❌ Custo-benefício: {str(erro)[:200]}")
     elif comando in ("/cancelar_top", "/cancelartop"):
         telegram.enviar_texto(chat_id, ranking.cancelar())
+    elif comando == "/temas":
+        telegram.enviar_texto(chat_id, ranking.resumo_temas())
+    elif comando == "/tema":
+        telegram.enviar_texto(chat_id, ranking.tema_do_comando(" ".join(texto.split()[1:])))
     elif comando in ("/musicas", "/musica"):
         telegram.enviar_texto(chat_id, musicas.resumo())
     elif comando in ("/tirar_musica", "/tirarmusica"):
