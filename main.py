@@ -77,7 +77,7 @@ Comandos:
 /add S1 M3 — põe na fila produtos da última sugestão (/add todos, /add ml, /add shopee)
 /site link + preco: — coloca SÓ no site (quando o post saiu sem preço)
 /custo fone com dongle até 300 — vídeo Top 5 de custo-benefício (ficha técnica + preço + nota)
-/video_top fone bluetooth até 100 — vídeo "Top 5" na hora · /cancelar_top cancela o das 20h
+/video_top fone bluetooth até 100 — vídeo "Top 5" na hora · /cancelar_top cancela o próximo do dia
 /musica (mande o áudio) · /musicas · /tirar_musica N — músicas de fundo dos vídeos
 /cupom CODIGO descrição — cupom no canal com passo a passo; "hora: 00:00" agenda (/cupom sozinho = modelo)
 /cupons — cupons agendados · /cancelar_cupom CODIGO
@@ -596,7 +596,7 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
                 status.append("• Gemini: já havia um pedido igual hoje")
         except Exception as erro:  # noqa: BLE001
             status.append(f"• Gemini: não consegui pedir o vídeo — {str(erro)[:140]}")
-    reserva = 1 if ranking.reservado_hoje() else 0     # dia de Top 5: guarda 1 vaga para o vídeo das 20h
+    reserva = ranking.reservas_hoje()     # guarda 1 vaga para cada Top 5 do dia que ainda não saiu (12h e 20h)
     limite_ig = max(config.INSTAGRAM_MAX_DIA - reserva, 0) if config.INSTAGRAM_MAX_DIA else 0
     feitos_ig = relatorio.postados_hoje("instagram") if (config.INSTAGRAM_MAX_DIA and supabase.ativo()) else 0
     reels_ok = False

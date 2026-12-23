@@ -1,12 +1,12 @@
-"""Vídeos "Top 5" (ranking) — todo dia às 20h.
+"""Vídeos "Top 5" (ranking) — todo dia às 12h e às 20h (TOP_POR_DIA=1 deixa só o das 20h).
 
-• 19h: o robô escolhe a categoria do dia (gira e não repete por 4 semanas), busca
+• 11h e 19h: o robô escolhe a categoria do dia (gira e não repete por 4 semanas), busca
   os produtos nas APIs (Shopee: nota e vendas; Mercado Livre: mais vendidos) e
   manda uma PRÉVIA para você. /cancelar_top cancela.
-• 20h: monta o vídeo (capa → #5 … #1 → final), com narração e um dos modelos de
+• 12h e 20h: monta o vídeo (capa → #5 … #1 → final), com narração e um dos modelos de
   cor/voz, e publica no Reels, Story, TikTok e no canal (com os 5 links rastreados).
-  Esse vídeo usa a vaga "reservada" do dia no Reels e no TikTok (os posts comuns
-  desse dia ficam com 1 vaga a menos), então não passa dos limites.
+  Cada Top 5 usa uma vaga "reservada" do dia no Reels e no TikTok (os posts comuns
+  ficam com essas vagas a menos), então não passa dos limites.
 • /video_top fone bluetooth até 100 → monta e publica um ranking na hora.
 
 Linguagem: "mais bem avaliados" / "mais vendidos", com o critério dito no vídeo —
@@ -38,6 +38,16 @@ HORA_PREVIA, HORA_POST = 19, 20
 DIAS = {0: "casa", 1: "perifericos", 2: "cuidados", 3: "pc", 4: "utilidades", 5: "audio", 6: "casa"}
 NOMES_DIA = {0: "segunda", 1: "terça", 2: "quarta", 3: "quinta", 4: "sexta", 5: "sábado", 6: "domingo"}
 SEMANAS_SEM_REPETIR = 4
+# Segundo Top 5 do dia, no almoço (pedido em 22/12/2026: o Top 5 é o único formato que passou de 150
+# visualizações no Reels). O grupo do almoço nunca é o mesmo da noite.
+DIAS_ALMOCO = {0: "perifericos", 1: "casa", 2: "audio", 3: "utilidades", 4: "pc", 5: "cuidados", 6: "perifericos"}
+# (sufixo das chaves no Supabase, hora da prévia, hora do post, grupo de cada dia) — a noite mantém as chaves antigas
+TURNO_NOITE = ("", HORA_PREVIA, HORA_POST, DIAS)
+TURNO_ALMOCO = ("_almoco", 11, 12, DIAS_ALMOCO)
+
+
+def turnos() -> list[tuple]:
+    return [TURNO_ALMOCO, TURNO_NOITE] if config.TOP_POR_DIA >= 2 else [TURNO_NOITE]
 
 # (palavra de busca, nome no título, teto de preço ou None)
 CATEGORIAS = {
@@ -86,25 +96,30 @@ def _hoje() -> str:
     return datetime.now(FUSO).strftime("%Y-%m-%d")
 
 
-def estado_hoje() -> dict:
-    estado = _ler(CHAVE_ESTADO, {})
+def estado_hoje(turno: tuple = TURNO_NOITE) -> dict:
+    estado = _ler(CHAVE_ESTADO + turno[0], {})
     return estado if estado.get("data") == _hoje() else {}
 
 
-def reservado_hoje() -> bool:
-    """Hoje é dia de Top 5 e ele ainda não saiu: os posts comuns deixam 1 vaga livre no Reels e no TikTok."""
+def reservas_hoje() -> int:
+    """Quantos Top 5 de hoje ainda não saíram: os posts comuns deixam essas vagas livres no Reels e no TikTok."""
     if not (config.VIDEO_TOP and supabase.ativo()):
-        return False
-    if datetime.now(FUSO).weekday() not in DIAS:
-        return False
-    return estado_hoje().get("fase") not in ("postado", "cancelado", "sem_produtos")
+        return 0
+    agora = datetime.now(FUSO)
+    return sum(1 for turno in turnos()
+               if agora.weekday() in turno[3]
+               and estado_hoje(turno).get("fase") not in ("postado", "cancelado", "sem_produtos"))
 
 
-def _proximo_dia_util(agora: datetime) -> datetime:
+def reservado_hoje() -> bool:
+    return reservas_hoje() > 0
+
+
+def _proximo_dia_util(agora: datetime, turno: tuple = TURNO_NOITE) -> datetime:
     for i in range(0, 8):
         dia = agora + timedelta(days=i)
-        alvo = dia.replace(hour=HORA_PREVIA, minute=0, second=0, microsecond=0)
-        if dia.weekday() in DIAS and alvo > agora:
+        alvo = dia.replace(hour=turno[1], minute=0, second=0, microsecond=0)
+        if dia.weekday() in turno[3] and alvo > agora:
             return alvo
     return agora + timedelta(days=1)
 
@@ -114,7 +129,7 @@ def _proximo_dia_util(agora: datetime) -> datetime:
 # ---------------------------------------------------------------------------
 def escolher_categoria(grupo: str) -> tuple[str, str, int | None]:
     historico = _ler(CHAVE_HISTORICO, [])
-    recentes = {h.get("palavra") for h in historico[-(SEMANAS_SEM_REPETIR * len(DIAS)):]}
+    recentes = {h.get("palavra") for h in historico[-(SEMANAS_SEM_REPETIR * len(DIAS) * len(turnos())):]}
     opcoes = CATEGORIAS[grupo]
     for palavra, titulo, teto in opcoes:
         if palavra not in recentes:
@@ -588,7 +603,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                 pass
         relatorio.registrar_post(f"Top {len(itens)} {titulo_video}", None,
                                  config.CANAL_ID or config.SITE_URL, status)
-        historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje()}])[-40:]
+        historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje()}])[-80:]
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(historico))
         try:
             from . import alertas
@@ -601,9 +616,9 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         shutil.rmtree(pasta, ignore_errors=True)
 
 
-def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados") -> str:
+def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados", hora_post: int = HORA_POST) -> str:
     palavra, titulo, teto = categoria
-    linhas = [f"🏆 Prévia do Top 5 de hoje (sai às {HORA_POST}h):", _titulo(titulo, teto, modo), ""]
+    linhas = [f"🏆 Prévia do Top 5 de hoje (sai às {hora_post}h):", _titulo(titulo, teto, modo), ""]
     for p, it in enumerate(itens, 1):
         extra = f" · ★ {it['nota']:.1f}".replace(".", ",") if it.get("nota") else f" · {it['loja']}"
         linhas.append(f"{p}. {it['nome'][:60]} — {formatar_preco(it['preco'])}{extra}")
@@ -614,56 +629,78 @@ def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados") -> str
 
 
 def se_for_hora(enviar) -> bool:
-    """Chamado a cada rodada de 10 min: prévia às 19h e publicação às 20h nos dias de Top 5."""
+    """Chamado a cada rodada: em cada turno, prévia uma hora antes e publicação na hora do Top 5."""
     if not (config.VIDEO_TOP and supabase.ativo()):
         return False
+    fez = False
+    for turno in turnos():
+        try:
+            fez = _turno_se_for_hora(turno, enviar) or fez
+        except Exception as erro:  # noqa: BLE001 — um turno com erro não derruba o outro
+            print(f"::warning::Top 5 das {turno[2]}h: {str(erro)[:160]}")
+    return fez
+
+
+def _turno_se_for_hora(turno: tuple, enviar) -> bool:
+    sufixo, _hora_previa, hora_do_post, dias = turno
+    chave_proximo, chave_estado = CHAVE_PROXIMO + sufixo, CHAVE_ESTADO + sufixo
     agora = datetime.now(FUSO)
-    valor = str((supabase.ler_config(CHAVE_PROXIMO) or {}).get("valor", ""))
+
+    def marcar_proximo(depois: datetime) -> None:
+        supabase.gravar_config(chave_proximo, str(int(_proximo_dia_util(depois, turno).timestamp())))
+
+    valor = str((supabase.ler_config(chave_proximo) or {}).get("valor", ""))
     if not valor.isdigit():
-        supabase.gravar_config(CHAVE_PROXIMO, str(int(_proximo_dia_util(agora).timestamp())))
+        marcar_proximo(agora)
         return False
     if agora.timestamp() < int(valor):
         return False
-    estado = estado_hoje()
-    if agora.weekday() not in DIAS or agora.hour >= 23:
-        supabase.gravar_config(CHAVE_PROXIMO, str(int(_proximo_dia_util(agora).timestamp())))
+    estado = estado_hoje(turno)
+    # passou muito da hora (robô parado): não publica o do almoço à noite, colado no das 20h
+    if agora.weekday() not in dias or agora.hour >= min(hora_do_post + 3, 23):
+        marcar_proximo(agora)
         return False
     if not estado:
-        categoria = escolher_categoria(DIAS[agora.weekday()])
+        grupo = dias[agora.weekday()]
+        categoria = escolher_categoria(grupo)
         modo = "custo" if len(_ler(CHAVE_HISTORICO, [])) % 2 == 0 else "avaliados"   # alterna os formatos
         itens = buscar_custo(categoria[0], categoria[2], []) if modo == "custo" else []
         if len(itens) < 3:
             modo, itens = "avaliados", buscar_produtos(categoria[0], categoria[2])
         if len(itens) < 3:
-            supabase.gravar_config(CHAVE_ESTADO, json.dumps({"data": _hoje(), "fase": "sem_produtos"}))
-            supabase.gravar_config(CHAVE_PROXIMO, str(int(_proximo_dia_util(agora + timedelta(hours=5)).timestamp())))
-            enviar(f"🏆 Top 5 de hoje: não achei produtos suficientes em \"{categoria[1]}\". Fica para a próxima.")
+            supabase.gravar_config(chave_estado, json.dumps({"data": _hoje(), "fase": "sem_produtos"}))
+            marcar_proximo(agora + timedelta(hours=5))
+            enviar(f"🏆 Top 5 das {hora_do_post}h: não achei produtos suficientes em \"{categoria[1]}\". "
+                   "Fica para a próxima.")
             return False
-        supabase.gravar_config(CHAVE_ESTADO, json.dumps({"data": _hoje(), "fase": "previa", "categoria": categoria,
+        supabase.gravar_config(chave_estado, json.dumps({"data": _hoje(), "fase": "previa", "categoria": categoria,
                                                          "itens": itens, "modo": modo}, ensure_ascii=False))
-        hora_post = agora.replace(hour=HORA_POST, minute=0, second=0, microsecond=0)
-        supabase.gravar_config(CHAVE_PROXIMO, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
-        enviar(_previa(categoria, itens, modo))
+        hora_post = agora.replace(hour=hora_do_post, minute=0, second=0, microsecond=0)
+        supabase.gravar_config(chave_proximo, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
+        enviar(_previa(categoria, itens, modo, hora_do_post))
         return True
     if estado.get("fase") == "previa":
-        supabase.gravar_config(CHAVE_ESTADO, json.dumps({**estado, "fase": "postado"}, ensure_ascii=False))
-        supabase.gravar_config(CHAVE_PROXIMO, str(int(_proximo_dia_util(agora + timedelta(hours=5)).timestamp())))
+        supabase.gravar_config(chave_estado, json.dumps({**estado, "fase": "postado"}, ensure_ascii=False))
+        marcar_proximo(agora + timedelta(hours=5))
         palavra, titulo, teto = estado["categoria"]
         publicar(palavra, titulo, teto, estado["itens"], enviar, reservado=True,
                  modo=estado.get("modo", "avaliados"))
         return True
-    supabase.gravar_config(CHAVE_PROXIMO, str(int(_proximo_dia_util(agora + timedelta(hours=5)).timestamp())))
+    marcar_proximo(agora + timedelta(hours=5))
     return False
 
 
 def cancelar() -> str:
-    estado = estado_hoje()
-    if not estado or estado.get("fase") in ("postado", "sem_produtos"):
-        return "Não tem Top 5 esperando hoje."
-    if estado.get("fase") == "cancelado":
-        return "O Top 5 de hoje já estava cancelado."
-    supabase.gravar_config(CHAVE_ESTADO, json.dumps({**estado, "fase": "cancelado"}, ensure_ascii=False))
-    return "🛑 Top 5 de hoje cancelado. O horário volta para os posts comuns."
+    """Cancela o próximo Top 5 de hoje que ainda está esperando (primeiro o do almoço, depois o da noite)."""
+    ja_cancelado = False
+    for turno in turnos():
+        estado = estado_hoje(turno)
+        if estado.get("fase") == "previa":
+            supabase.gravar_config(CHAVE_ESTADO + turno[0],
+                                   json.dumps({**estado, "fase": "cancelado"}, ensure_ascii=False))
+            return f"🛑 Top 5 das {turno[2]}h cancelado. O horário volta para os posts comuns."
+        ja_cancelado = ja_cancelado or estado.get("fase") == "cancelado"
+    return "O Top 5 de hoje já estava cancelado." if ja_cancelado else "Não tem Top 5 esperando hoje."
 
 
 def sob_demanda(texto: str, enviar) -> None:

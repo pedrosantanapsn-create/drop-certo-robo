@@ -55,7 +55,7 @@ Telegram (você) ──► Supabase (função telegram-robo, modo instantâneo) 
 | 6h | Conferência de preços (APIs/página), ofertas esgotadas saem do site (2 conferências seguidas), checagem de saúde das conexões |
 | a partir das 10h | Avisos de "baixou o preço" no canal (≥ 10%, ML e Shopee) |
 | 10h | Sugestões do dia (Promobit + Shopee) |
-| Ter/Qui/Dom 19h → 20h | Vídeo "Top 5", alternando "custo-benefício" e "mais bem avaliados" (prévia às 19h, `/cancelar_top`; publica às 20h no Reels, Story, TikTok e canal) |
+| Todo dia 11h → 12h e 19h → 20h | Vídeo "Top 5", alternando "custo-benefício" e "mais bem avaliados" (prévia uma hora antes, `/cancelar_top`; publica no Reels, Story, TikTok e canal). `TOP_POR_DIA=1` deixa só o das 20h |
 | 21h | Top 5 do dia no canal |
 | Segunda 9h | Relatório da semana (posts, cliques do canal e do site) |
 | Qualquer erro | Alerta imediato no bot (no máx. 1 por problema a cada 6 h) |
@@ -72,7 +72,7 @@ Telegram (você) ──► Supabase (função telegram-robo, modo instantâneo) 
 | `/ofertas` `/shopee` `/ofertas_ml` `/ofertas_amazon` `/ofertas_pc` | sugestões (com bloco de links para copiar) |
 | `/add S1 M3` · `/add todos` | põe na fila itens da última sugestão |
 | `/custo fone com dongle até 300` | vídeo Top 5 de custo-benefício (ficha técnica + preço + nota, IA grátis) |
-| `/video_top fone bluetooth até 100` · `/cancelar_top` | vídeo "Top 5" na hora · cancela o das 20h |
+| `/video_top fone bluetooth até 100` · `/cancelar_top` | vídeo "Top 5" na hora · cancela o próximo Top 5 do dia |
 | áudio + `/musica` · `/musicas` · `/tirar_musica N` | biblioteca de músicas de fundo (Pixabay, sem Content ID) |
 | `/cupom CODIGO descrição` + `loja:` `validade:` passos `1.` `2.` `hora: 00:00` | post de cupom com passo a passo, na hora ou agendado · `/cupons` · `/cancelar_cupom CODIGO` |
 | `/regras` | publica e fixa as regras do canal |
@@ -143,7 +143,8 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `AMAZON_TAG` | certodrop-20 | sua tag da Amazon |
 | `ML_MATT_WORD` / `ML_MATT_TOOL` | seus códigos | link de afiliada do ML |
 | `VOZ_KOKORO` / `VELOCIDADE_VOZ` / `VARIAR_VOZ` | pm_santa / 1.1 / true | narração (com VARIAR_VOZ cada modelo usa uma voz: Santa, Dora, Alex) |
-| `VIDEO_TOP` | true | vídeos Top 5 de terça, quinta e domingo |
+| `VIDEO_TOP` | true | vídeos Top 5 diários |
+| `TOP_POR_DIA` | 2 | quantos Top 5 por dia: 2 (12h e 20h) ou 1 (só 20h) |
 | `MUSICA_FUNDO` / `VOLUME_MUSICA` | true / 0.12 | música da biblioteca por baixo da narração |
 
 **Supabase:** tabelas `produtos` (site), `config` (estado do robô), `cliques` (só inserção pública);
