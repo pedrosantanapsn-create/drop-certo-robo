@@ -146,6 +146,7 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `VOZ_KOKORO` / `VELOCIDADE_VOZ` / `VARIAR_VOZ` | pm_santa / 1.1 / true | narração (com VARIAR_VOZ cada modelo usa uma voz: Santa, Dora, Alex) |
 | `VIDEO_TOP` | true | vídeos Top 5 diários |
 | `TOP_POR_DIA` | 2 | quantos Top 5 por dia: 2 (12h e 20h) ou 1 (só 20h) |
+| `TOP5_MERCADO_LIVRE` | true | Top 5 com os mais vendidos do Mercado Livre quando o ajudante está ligado (ele gera os meli.la); a Shopee fica de reserva |
 | `MUSICA_FUNDO` / `VOLUME_MUSICA` | true / 0.12 | música da biblioteca por baixo da narração |
 
 **Supabase:** tabelas `produtos` (site), `config` (estado do robô), `cliques` (só inserção pública);
