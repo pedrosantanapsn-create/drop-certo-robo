@@ -248,6 +248,10 @@ def importar(avisar) -> int:
                 avisar(f"🧩 Busca: não consegui montar a lista ({str(erro)[:150]})")
             _mudar(p["id"], {"status": "importado"})
             continue
+        if dados.get("top5"):                                  # meli.la de um vídeo Top 5: quem usa é o ranking
+            if not str(p.get("chave", "")).startswith(f"top5:{datetime.now(fila.FUSO).strftime('%Y-%m-%d')}:"):
+                _mudar(p["id"], {"status": "importado"})       # sobra de outro dia (Top 5 cancelado)
+            continue
         texto = str(dados.get("texto") or p["url"])
         original = str(dados.get("link_original") or p["url"])
         texto = texto.replace(original, p["link"]) if original in texto else f"{p['link']}\n{texto}"

@@ -25,8 +25,8 @@ from pathlib import Path
 
 import requests
 
-from . import (arte, config, gemini, instagram, marcas, mercadolivre, rastreio, relatorio, shopee,
-               sugestoes, supabase, telegram, tiktok, video)
+from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, rastreio, relatorio,
+               shopee, sugestoes, supabase, telegram, tiktok, video)
 from .fila import FUSO
 from .produto import formatar_preco
 
@@ -204,6 +204,14 @@ def _buscar_itens(categoria: tuple, modo: str) -> tuple[str, list[dict]]:
     return modo, itens
 
 
+def _buscar_ml_seguro(categoria: tuple) -> list[dict]:
+    try:
+        return buscar_ml_top(categoria[0], categoria[2])
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Top 5 Mercado Livre: {str(erro)[:150]}")
+        return []
+
+
 def _parecidos(a: str, b: str) -> bool:
     pa = set(re.findall(r"[a-z0-9]{3,}", a.lower()))
     pb = set(re.findall(r"[a-z0-9]{3,}", b.lower()))
@@ -269,6 +277,79 @@ def buscar_produtos(palavra: str, teto: float | None, quantos: int = 5) -> list[
 
 
 # ---------------------------------------------------------------------------
+# Top 5 com MERCADO LIVRE: mais vendidos da categoria (API oficial) + link meli.la gerado pelo ajudante
+# ---------------------------------------------------------------------------
+ML_OLHAR = 25                # posições do ranking da categoria que o robô examina
+
+
+def ml_no_top() -> bool:
+    """Só vale com o ajudante ligado agora: sem ele não há meli.la, e link sem comissão não é publicado."""
+    return bool(config.TOP5_MERCADO_LIVRE and mercadolivre.ativo() and ajudante.ativo() and ajudante.ligado())
+
+
+def buscar_ml_top(palavra: str, teto: float | None, quantos: int = 5) -> list[dict]:
+    """Mais vendidos da categoria no Mercado Livre que são do tipo pedido, na ordem do ranking da loja."""
+    dominio = (mercadolivre._get("/sites/MLB/domain_discovery/search", q=palavra, limit=1) or [{}])[0]
+    if not dominio.get("category_id"):
+        return []
+    ranking_ml = mercadolivre._get(f"/highlights/MLB/category/{dominio['category_id']}").get("content") or []
+    escolhidos: list[dict] = []
+    for pos in ranking_ml[:ML_OLHAR]:
+        pid = str(pos.get("id") or "")
+        if pos.get("type") != "PRODUCT" or not pid:
+            continue
+        try:
+            prod = mercadolivre._get(f"/products/{pid}")
+            vend = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
+        except Exception:  # noqa: BLE001
+            continue
+        nome, preco = str(prod.get("name") or ""), sugestoes._num(vend.get("price"), None)
+        if not nome or not preco or (teto and preco > teto) or preco < _piso(teto):
+            continue
+        if (_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome)) or not _e_do_tipo(nome, palavra):
+            continue
+        if _varias_versoes(nome) or any(_parecidos(nome, e["nome"]) for e in escolhidos):
+            continue
+        precos.registrar(f"ml:{pid}", preco)
+        posicao = int(pos.get("position") or 0)
+        escolhidos.append({"nome": nome, "preco": preco, "nota": None, "vendas": None, "imagem": None,
+                           "id_ml": pid, "loja": "Mercado Livre", "posicao": posicao,
+                           "link": f"https://www.mercadolivre.com.br/p/{pid}",
+                           "motivo": f"{posicao}º mais vendido da categoria" if posicao else ""})
+        if len(escolhidos) >= quantos + 5:      # folga: a IA ainda pode tirar algum que não é o produto
+            break
+    return _conferir_com_ia(palavra, escolhidos)[:quantos]
+
+
+def _pedir_links_ml(itens: list[dict], marca: str) -> None:
+    """Pede ao ajudante o meli.la de cada item (o pedido fica guardado no item, em 'pedido')."""
+    for it in itens:
+        it["pedido"] = f"top5:{marca}:{it['id_ml']}"
+        ajudante.pedir(it["pedido"], it["link"], {"top5": True, "nome": it["nome"][:80]})
+
+
+def _receber_links_ml(itens: list[dict]) -> list[dict]:
+    """Itens cujo meli.la já chegou, com o link trocado. Marca os pedidos como usados."""
+    chaves = [it["pedido"] for it in itens if it.get("pedido")]
+    if not chaves:
+        return []
+    linhas = ajudante._ler({"chave": "in.(" + ",".join(f'"{c}"' for c in chaves) + ")", "select": "id,chave,status,link"})
+    prontos = {l["chave"]: l for l in linhas if l.get("status") == "pronto" and "meli.la" in str(l.get("link") or "")}
+    com_link = []
+    for it in itens:
+        linha = prontos.get(it.get("pedido"))
+        if linha:
+            com_link.append({**it, "link": str(linha["link"])})
+    for l in linhas:
+        if l.get("status") in ("pronto", "pendente"):
+            try:
+                ajudante._mudar(l["id"], {"status": "importado"})
+            except Exception:  # noqa: BLE001
+                pass
+    return com_link
+
+
+# ---------------------------------------------------------------------------
 # Modo CUSTO-BENEFÍCIO (grátis): ficha técnica + preço + nota, avaliado pelo Gemini
 # ---------------------------------------------------------------------------
 SINONIMOS = {
@@ -299,7 +380,7 @@ TIPOS = {
     "fone": r"fone|headset|headphone|auricular|earbud|tws",
     "fones": r"fone|headset|headphone|auricular|earbud|tws",
     "headset": r"headset|fone|headphone",
-    "mouse": r"mouse", "teclado": r"teclado|keyboard", "ssd": r"\bssd\b",
+    "mouse": r"\bmouse\b(?!\s*pad)", "teclado": r"teclado|keyboard", "ssd": r"\bssd\b",
     "memoria": r"mem[oó]ria|ram\b", "monitor": r"monitor", "webcam": r"webcam|c[aâ]mera",
     "controle": r"controle|gamepad|joystick", "caixa": r"caixa de som|speaker",
     "dental": r"dental|dente", "wifi": r"wi-?fi|wireless|sem fio|inteligente", "termica": r"termica|termico",
@@ -542,11 +623,13 @@ def _preco_falado(valor: float) -> str:
 # Vídeo e publicação
 # ---------------------------------------------------------------------------
 CRITERIOS = {"avaliados": "pela nota e pelas vendas de quem comprou",
-             "custo": "pela ficha técnica, preço e avaliação dos compradores"}
+             "custo": "pela ficha técnica, preço e avaliação dos compradores",
+             "vendidos": "pela posição entre os mais vendidos da categoria no Mercado Livre"}
 
 
 def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
-    base = f"custo-benefício: {titulo}" if modo == "custo" else f"{titulo} mais bem avaliados"
+    base = (f"custo-benefício: {titulo}" if modo == "custo"
+            else f"{titulo} mais vendidos" if modo == "vendidos" else f"{titulo} mais bem avaliados")
     return base + (f" até R$ {int(teto)}" if teto else "")
 
 
@@ -556,6 +639,8 @@ def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
     ate = f" até {int(teto)} reais" if teto else ""
     if modo == "custo":
         return f"{quantos} {titulo}{ate} com bom custo-benefício."
+    if modo == "vendidos":
+        return f"{quantos} {titulo}{ate} entre os mais vendidos do Mercado Livre."
     return f"{quantos} {titulo}{ate} com nota alta de quem comprou."
 
 
@@ -740,19 +825,34 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
     if not estado:
         grupo = dias[agora.weekday()]
         modo_da_vez = "custo" if len(_ler(CHAVE_HISTORICO, [])) % 2 == 0 else "avaliados"   # alterna os formatos
-        itens, origem, tecnologia = [], "rodizio", True
+        itens, itens_ml, origem, tecnologia = [], [], "rodizio", True
+        usar_ml = ml_no_top()
         tema = _proximo_tema()
         if tema:                         # tema pesquisado (tendência) primeiro; sai da lista mesmo se não der certo
             _tirar_tema(tema["palavra"])
             if not tema["tecnologia"]:
                 _fora_da_tecnologia.add(tema["palavra"])
             categoria = (tema["palavra"], tema["titulo"], tema["teto"])
+            itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
             modo, itens = _buscar_itens(categoria, modo_da_vez)
             origem, tecnologia = tema["origem"], tema["tecnologia"]
-        if len(itens) < 3:               # sem tema, ou o tema não achou produtos: rodízio fixo
+        if len(itens) < 3 and len(itens_ml) < 3:      # sem tema, ou o tema não achou produtos: rodízio fixo
             categoria = escolher_categoria(grupo)
+            itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
             modo, itens = _buscar_itens(categoria, modo_da_vez)
             origem, tecnologia = "rodizio", True
+        if len(itens_ml) >= 3:           # Mercado Livre na frente; a lista da Shopee fica de reserva
+            _pedir_links_ml(itens_ml, f"{_hoje()}:{hora_do_post}")
+            supabase.gravar_config(chave_estado, json.dumps({
+                "data": _hoje(), "fase": "previa", "categoria": categoria, "itens": itens if len(itens) >= 3 else [],
+                "modo": modo, "ml": itens_ml, "origem": origem, "tecnologia": tecnologia}, ensure_ascii=False))
+            hora_post = agora.replace(hour=hora_do_post, minute=0, second=0, microsecond=0)
+            supabase.gravar_config(chave_proximo, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
+            enviar(_previa(categoria, itens_ml, "vendidos", hora_do_post)
+                   + ("\n(tema da lista de pesquisa)" if origem != "rodizio" else "")
+                   + "\n\n🧩 Pedi os links meli.la ao ajudante. Se não chegarem até a hora do vídeo, "
+                   + ("sai a lista da Shopee no lugar." if len(itens) >= 3 else "o vídeo não sai."))
+            return True
         if len(itens) < 3:
             supabase.gravar_config(chave_estado, json.dumps({"data": _hoje(), "fase": "sem_produtos"}))
             marcar_proximo(agora + timedelta(hours=5))
@@ -773,6 +873,19 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
         palavra, titulo, teto = estado["categoria"]
         if estado.get("tecnologia") is False:
             _fora_da_tecnologia.add(palavra)
+        if estado.get("ml"):
+            com_link = _receber_links_ml(estado["ml"])
+            if len(com_link) >= 3:
+                publicar(palavra, titulo, teto, com_link, enviar, reservado=True, modo="vendidos",
+                         origem=estado.get("origem", "rodizio"))
+                return True
+            if len(estado.get("itens") or []) < 3:
+                enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la e não "
+                       "havia lista de reserva da Shopee. O vídeo não saiu. Veja se o Chrome do servidor está aberto "
+                       "e logado no Mercado Livre.")
+                return False
+            enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la. "
+                   "Vou publicar a lista de reserva da Shopee.")
         publicar(palavra, titulo, teto, estado["itens"], enviar, reservado=True,
                  modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"))
         return True
