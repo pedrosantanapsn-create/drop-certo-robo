@@ -16,12 +16,13 @@ afiliado e a data do preço (CDC arts. 36 e 37; CONAR). O robô só lê totais, 
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
 
-from . import config, instagram, supabase, zernio
+from . import amazon, config, instagram, supabase, zernio
 from .fila import FUSO
 from .produto import formatar_preco
 
@@ -84,17 +85,31 @@ def _apagar(caminho: str) -> bool:
         return False
 
 
+def _botao(loja: str, preco: float | None, link: str) -> dict:
+    """O botão diz a loja de destino (a Amazon exige) e o preço, se couber nos 20 caracteres do Instagram."""
+    titulo = f"{loja} {formatar_preco(preco)}".strip()
+    return {"type": "url", "title": titulo if len(titulo) <= 20 else loja[:20], "url": str(link)}
+
+
 def _cartoes(itens: list[dict], nomes: list[str]) -> list[dict]:
     hoje = datetime.now(FUSO).strftime("%d/%m")
     cartoes = []
     for pos, (item, nome) in enumerate(zip(itens, nomes), 1):
+        ofertas = (item.get("ofertas") or [])[:2]          # já vêm da mais barata para a mais cara
+        if item.get("preco"):
+            preco = f"{formatar_preco(item['preco'])} em {hoje}, pode mudar"
+        else:
+            preco = f"Preços de {hoje}, podem mudar" if ofertas else "Preço de hoje no link"
         cartao = {"title": f"{pos}. {nome}"[:80],
-                  "subtitle": ((f"{formatar_preco(item['preco'])} em {hoje}, pode mudar" if item.get("preco")
-                               else "Preço de hoje no link") + " · #publi, link de afiliado")[:80],
-                  "buttons": [{"type": "url", "title": "Ver na loja", "url": str(item["link"])}]}
+                  "subtitle": f"{preco} · #publi, link de afiliado"[:80],
+                  "buttons": [_botao(str(item.get("loja") or "Ver na loja"), None, item["link"]),
+                              *(_botao(o["loja"], o["preco"], o["link"]) for o in ofertas)]}
         if str(item.get("imagem") or "").startswith("http"):
-            cartao["imageUrl"] = item["imagem"]
+            cartao["imageUrl"] = re.sub(r"^http://", "https://", item["imagem"])
         cartoes.append(cartao)
+    if any(o["loja"] == "Amazon" for i in itens for o in (i.get("ofertas") or [])[:2]):
+        cartoes.append({"title": "#publi · Links de afiliado", "subtitle": amazon.AVISO,   # frase exigida pela Amazon
+                        "buttons": [{"type": "url", "title": "Mais ofertas", "url": config.SITE_URL}]})
     return cartoes
 
 
@@ -112,7 +127,9 @@ def _automacao(conta: dict, post_id: str, itens: list[dict], nomes: list[str]) -
         "template": {"type": "generic", "elements": _cartoes(itens, nomes)},
         "commentReply": "Te mandei os links no direct! Se não aparecer, olhe em Solicitações de mensagem.",
         "publicReplyPolicy": "after_dm",
-        "linkTracking": True,
+        # Contar cliques faria o link passar por um endereço do Zernio, e a Amazon não paga comissão de link que
+        # passa por site intermediário. Sem isso, vai o link de afiliado puro.
+        "linkTracking": False,
     }
 
 
@@ -190,7 +207,7 @@ def resultado() -> str:
     for nome, campo in (("Visualizações", "ig_views"), ("Curtidas", "ig_curtidas"),
                         ("Comentários", "ig_comentarios"), ("Envios", "ig_envios")):
         linhas.append(f"{nome}: {_media(com, campo)} · {_media(sem, campo)}")
-    soma, lidos = {"dmsSent": 0, "dmsFailed": 0, "uniqueClicks": 0}, 0
+    soma, lidos = {"dmsSent": 0, "dmsFailed": 0}, 0
     for h in com:
         try:
             dados = (_chamar("GET", f"comment-automations/{h['quero']}").get("automation") or {}).get("stats") or {}
@@ -201,12 +218,11 @@ def resultado() -> str:
         for campo in soma:
             soma[campo] += int(dados.get(campo) or 0)
     if com:
-        linhas += ["", f"Mensagens enviadas: {soma['dmsSent']} (falharam: {soma['dmsFailed']})",
-                   f"Pessoas que abriram um link da mensagem: {soma['uniqueClicks']}"]
+        linhas += ["", f"Mensagens enviadas: {soma['dmsSent']} (falharam: {soma['dmsFailed']})"]
         if lidos < len(com):
             linhas.append(f"(o Zernio só respondeu por {lidos} de {len(com)} vídeos)")
     linhas += ["", "As visualizações aparecem 2 dias depois do post. Comentário a mais é esperado, porque o vídeo pede: "
-               "compare principalmente visualizações e links abertos."]
+               "compare principalmente as visualizações. Os cliques não são contados, para não arriscar a comissão."]
     return "\n".join(linhas)
 
 
