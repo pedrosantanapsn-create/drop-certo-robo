@@ -232,7 +232,10 @@ VW, VH, VM = 1080, 1920, 72
 
 
 # Capa do vídeo: a grade do perfil corta o 9:16 no centro (3:4, y 240 a 1680). Tudo que importa fica dentro disso.
-MASCOTE_CAPA = (54, 1356, 290)     # x, y e diâmetro do círculo onde o mascote acena
+# Medido na grade do Instagram: o ícone do Reels cobre x > 860 entre y 300 e 465; o contador de visualizações cobre
+# x < 400 entre y 1540 e 1640. Nada de texto nem mascote nesses dois cantos.
+CAPA_X_ICONE = 850                 # até onde o título pode ir na altura do ícone
+MASCOTE_CAPA = (742, 1330, 290)    # x, y e diâmetro do círculo onde o mascote acena
 
 LEGENDA_Y = 1335   # topo da faixa de legendas animadas (altura ~200 px)
 
@@ -253,8 +256,8 @@ def _fundo_capa() -> Image.Image:
 
 
 def _titulo_capa(d, texto: str, y: int, y_max: int, tamanho: int = 116) -> None:
-    """Frase grande e centralizada; diminui até caber inteira em 3 linhas, sem cortar palavra."""
-    largura = VW - 2 * VM
+    """Frase grande à esquerda (longe do ícone do Reels); diminui até caber inteira em 3 linhas, sem cortar palavra."""
+    largura = CAPA_X_ICONE - VM
     while True:
         f = fonte("black", tamanho)
         linhas = quebrar(d, texto, f, largura, 99)
@@ -265,7 +268,7 @@ def _titulo_capa(d, texto: str, y: int, y_max: int, tamanho: int = 116) -> None:
         tamanho -= 4
     y += max((y_max - y - alt * len(linhas)) // 2, 0)
     for linha in linhas[:3]:
-        d.text((VW / 2, y), linha, font=f, fill=config.COR_FUNDO, anchor="ma")
+        d.text((VM, y), linha, font=f, fill=config.COR_FUNDO)
         y += alt
 
 
@@ -293,25 +296,25 @@ def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) 
     """Capa do vídeo (também é o 1º quadro): frase, produto grande, preço e o mascote pequeno no canto."""
     img = _fundo_capa()
     d = ImageDraw.Draw(img)
-    _titulo_capa(d, (gancho or "Olha esse achado!").upper(), 262, 600)
-    cartao_produto(img, foto, (VM, 620, VW - VM, 1330), raio=60, ocupa=0.92, aparar=True, base=68)
+    _titulo_capa(d, (gancho or "Olha esse achado!").upper(), 280, 590)
+    cartao_produto(img, foto, (VM, 605, VW - VM, 1290), raio=60, ocupa=0.92, aparar=True, base=68)
     if p.desconto:
-        cx, cy, raio = VW - VM - 105, 725, 108
+        cx, cy, raio = VW - VM - 105, 710, 108
         d.ellipse((cx - raio, cy - raio, cx + raio, cy + raio), fill=config.COR_FUNDO)
         d.text((cx, cy - 14), f"-{p.desconto}%", font=fonte("black", 66), fill=config.COR_DESTAQUE, anchor="mm")
         d.text((cx, cy + 48), "OFF", font=fonte("extrabold", 34), fill=config.COR_DESTAQUE, anchor="mm")
 
     mx, my, lado = MASCOTE_CAPA
-    x0, x1 = mx + lado + 26, VW - 48                 # coluna da direita: preço e nome
+    x0, x1 = 48, mx - 26                             # coluna da esquerda: preço e nome
     if p.preco:
         txt, tam = formatar_preco(p.preco), 124
         while d.textlength(txt, font=fonte("black", tam)) > x1 - x0 - 70:
             tam -= 4
     else:
         txt, tam = "Veja o preço no link", 56
-    d.rounded_rectangle((x0, 1262, x1, 1424), 50, fill=config.COR_FUNDO)
-    d.text(((x0 + x1) / 2, 1343), txt, font=fonte("black", tam), fill=config.COR_DESTAQUE, anchor="mm")
-    y = 1442
+    d.rounded_rectangle((x0, 1206, x1, 1362), 50, fill=config.COR_FUNDO)
+    d.text(((x0 + x1) / 2, 1284), txt, font=fonte("black", tam), fill=config.COR_DESTAQUE, anchor="mm")
+    y = 1376
     if p.preco and p.desconto:
         f = fonte("bold", 40)
         antes = f"de {formatar_preco(p.preco_antigo)}"
@@ -319,18 +322,18 @@ def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) 
         meio = y + 25
         d.line((x0 + 10 + d.textlength("de ", font=f), meio, x0 + 10 + d.textlength(antes, font=f), meio),
                fill=config.COR_FUNDO, width=4)
-        y += 54
+        y += 50
     texto_bloco(d, (x0 + 10, y), nome, fonte("extrabold", 46), config.COR_FUNDO, x1 - x0 - 20, 2, espaco=1.12)
 
     d.ellipse((mx - 10, my - 10, mx + lado + 10, my + lado + 10), fill="white")
     _mascote_na_capa(img)
-    _aviso_capa(d, (x0 + 10 + VW - VM) / 2 if not p.desconto else (x0 + x1) / 2)
+    _aviso_capa(d, 560)
     img.save(destino, quality=93)
     return destino
 
 
 def _aviso_capa(d, centro: float) -> None:
-    d.text((centro, 1634), config.AVISO_TELA, font=fonte("bold", 32), fill=config.COR_FUNDO, anchor="mm")
+    d.text((centro, 1592), config.AVISO_TELA, font=fonte("bold", 32), fill=config.COR_FUNDO, anchor="mm")
 
 
 def cena_gancho(p: Produto, t: dict, foto: Path | None, destino: Path) -> Path:
@@ -494,12 +497,12 @@ def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path) -> Path:
     f = fonte("black", 78)
     selo = f"TOP {len(fotos)}"
     w = d.textlength(selo, font=f)
-    d.rounded_rectangle(((VW - w) / 2 - 44, 262, (VW + w) / 2 + 44, 374), 56, fill=config.COR_FUNDO)
-    d.text((VW / 2, 318), selo, font=f, fill=config.COR_DESTAQUE, anchor="mm")
-    _titulo_capa(d, titulo.upper(), 392, 690, 92)
+    d.rounded_rectangle((VM, 286, VM + w + 80, 392), 53, fill=config.COR_FUNDO)
+    d.text((VM + 40 + w / 2, 339), selo, font=f, fill=config.COR_DESTAQUE, anchor="mm")
+    _titulo_capa(d, titulo.upper(), 404, 692, 92)
     # 3 em cima e o resto embaixo (3 fotos: uma linha só, maior)
     linhas = [boas] if len(boas) == 3 else [boas[:2], boas[2:]] if len(boas) == 4 else [boas[:3], boas[3:5]]
-    vao, topo, fim = 22, 712, 1590
+    vao, topo, fim = 22, 708, 1526
     alt = min((fim - topo - vao * (len(linhas) - 1)) // len(linhas), 520)
     for i, linha in enumerate(linhas):
         larg = min((VW - 2 * 48 - vao * (len(linha) - 1)) // len(linha), 470)
