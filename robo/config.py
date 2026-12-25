@@ -277,4 +277,5 @@ MUSICA_FUNDO = _env_bool("MUSICA_FUNDO", True)                 # música da bibl
 VOLUME_MUSICA = float(_env("VOLUME_MUSICA", "0.12") or 0.12)   # 0.12 = bem baixinha por baixo da voz   # cada modelo de vídeo usa uma voz (Santa, Dora, Alex)
 PASTA_MODELOS = RAIZ / "modelos"
 
-AVISO_LEGAL = "#publi · Link de afiliado · Preço sujeito a alteração"
+AVISO_LEGAL = "#publi · Link de afiliado · Preço sujeito a alteração"      # legenda, canal e arte do feed
+AVISO_TELA = "#publi"      # nos vídeos fica só isto: a publicidade tem de ser identificada na própria peça (CDC art. 36)

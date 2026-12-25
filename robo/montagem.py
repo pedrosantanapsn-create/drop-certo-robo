@@ -62,7 +62,7 @@ def _base(pasta: Path) -> Path:
     for y in range(1250, arte.VH):
         d.line([(0, y), (arte.VW, y)], fill=(0, 0, 0, int(190 * ((y - 1250) / (arte.VH - 1250)) ** 1.3)))
     d.text((arte.VW / 2, 1610), AVISO_IA, font=arte.fonte("semibold", 30), fill=(240, 240, 240, 255), anchor="mm")
-    d.text((arte.VW / 2, 1656), config.AVISO_LEGAL, font=arte.fonte("semibold", 26), fill=(200, 205, 212, 255), anchor="mm")
+    d.text((arte.VW / 2, 1656), config.AVISO_TELA, font=arte.fonte("semibold", 30), fill=(200, 205, 212, 255), anchor="mm")
     destino = pasta / "m_base.png"
     img.save(destino)
     return destino
@@ -82,10 +82,10 @@ def _texto_abertura(texto: str, pasta: Path) -> Path:
     w = d.textlength(marca, font=fm)
     d.rounded_rectangle(((arte.VW - w) / 2 - 34, y + 26, (arte.VW + w) / 2 + 34, y + 26 + 86), 43, fill=(242, 106, 33, 255))
     d.text((arte.VW / 2, y + 26 + 43), marca, font=fm, fill=(255, 255, 255, 255), anchor="mm")
-    fa = arte.fonte("semibold", 26)
-    wa = d.textlength(config.AVISO_LEGAL, font=fa)
+    fa = arte.fonte("semibold", 30)
+    wa = d.textlength(config.AVISO_TELA, font=fa)
     d.rounded_rectangle(((arte.VW - wa) / 2 - 22, 1632, (arte.VW + wa) / 2 + 22, 1680), 24, fill=(255, 255, 255, 215))
-    d.text((arte.VW / 2, 1656), config.AVISO_LEGAL, font=fa, fill=(70, 80, 92, 255), anchor="mm")
+    d.text((arte.VW / 2, 1656), config.AVISO_TELA, font=fa, fill=(70, 80, 92, 255), anchor="mm")
     destino = pasta / "m_abertura_texto.png"
     img.save(destino)
     return destino

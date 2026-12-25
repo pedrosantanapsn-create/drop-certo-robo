@@ -159,7 +159,7 @@ segredo `GITHUB_TOKEN_ROBO`).
 - Post do canal: "(ANÚNCIO) #publi · link de afiliado" e "Preço visto em dd/mm hh:mm, pode mudar".
 - "📉 Menor preço em 30 dias" só com 7 dias ou mais de histórico próprio (nunca inventado).
 
-- Todo post leva **#publi** e o aviso de link de afiliado (CONAR, CDC art. 36); na Amazon também
+- Todo post leva **#publi** e o aviso de link de afiliado (CONAR, CDC art. 36); na tela dos vídeos fica só o "#publi", e o resto vai na legenda; na Amazon também
   "Como Associado da Amazon, eu ganho com compras qualificadas.".
 - Preço com data/hora; site esconde o preço da Amazon após 24 h; "de R$" só quando é verdade e é apagado
   quando deixa de ser; ofertas esgotadas saem do site (CDC art. 37).

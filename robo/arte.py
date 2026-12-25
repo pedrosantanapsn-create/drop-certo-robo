@@ -238,7 +238,7 @@ LEGENDA_Y = 1335   # topo da faixa de legendas animadas (altura ~200 px)
 
 
 def _rodape_video(d) -> None:
-    d.text((VW / 2, 1575), config.AVISO_LEGAL, font=fonte("semibold", 28),
+    d.text((VW / 2, 1575), config.AVISO_TELA, font=fonte("semibold", 32),
            fill=CINZA, anchor="mm")
 
 
@@ -330,7 +330,7 @@ def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) 
 
 
 def _aviso_capa(d, centro: float) -> None:
-    d.text((centro, 1634), config.AVISO_LEGAL, font=fonte("bold", 25), fill=config.COR_FUNDO, anchor="mm")
+    d.text((centro, 1634), config.AVISO_TELA, font=fonte("bold", 32), fill=config.COR_FUNDO, anchor="mm")
 
 
 def cena_gancho(p: Produto, t: dict, foto: Path | None, destino: Path) -> Path:
@@ -477,7 +477,7 @@ def quadro_legenda(palavras: list[str], ativa: int, destino: Path) -> Path:
 # ---------------------------------------------------------------------------
 # Vídeo "Top 5" (ranking por nota/vendas)
 # ---------------------------------------------------------------------------
-def capa_ranking(titulo: str, subtitulo: str, fotos: list[Path | None], destino: Path) -> Path:
+def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path) -> Path:
     """Capa do Top 5 com as fotos dos produtos (sem dizer a posição de cada um: isso fica para o vídeo)."""
     boas = []
     for foto in fotos:
@@ -488,7 +488,7 @@ def capa_ranking(titulo: str, subtitulo: str, fotos: list[Path | None], destino:
         except Exception:  # noqa: BLE001 - sem foto ou arquivo que não é imagem
             continue
     if len(boas) < 3:                                 # poucas fotos: a capa só com texto fica melhor
-        return cena_ranking_capa(titulo, subtitulo, destino)
+        return cena_ranking_capa(titulo, destino)
     img = _fundo_capa()
     d = ImageDraw.Draw(img)
     f = fonte("black", 78)
@@ -499,7 +499,7 @@ def capa_ranking(titulo: str, subtitulo: str, fotos: list[Path | None], destino:
     _titulo_capa(d, titulo.upper(), 392, 690, 92)
     # 3 em cima e o resto embaixo (3 fotos: uma linha só, maior)
     linhas = [boas] if len(boas) == 3 else [boas[:2], boas[2:]] if len(boas) == 4 else [boas[:3], boas[3:5]]
-    vao, topo, fim = 22, 712, 1540
+    vao, topo, fim = 22, 712, 1590
     alt = min((fim - topo - vao * (len(linhas) - 1)) // len(linhas), 520)
     for i, linha in enumerate(linhas):
         larg = min((VW - 2 * 48 - vao * (len(linha) - 1)) // len(linha), 470)
@@ -508,19 +508,16 @@ def capa_ranking(titulo: str, subtitulo: str, fotos: list[Path | None], destino:
             y = topo + i * (alt + vao)
             cartao_produto(img, foto, (x, y, x + larg, y + alt), raio=40, ocupa=0.88, aparar=True)
             x += larg + vao
-    f = fonte("bold", 36)
-    d.text((VW / 2, 1585), quebrar(d, subtitulo, f, VW - 2 * VM, 1)[0], font=f, fill=config.COR_FUNDO, anchor="mm")
     _aviso_capa(d, VW / 2)
     img.save(destino, quality=93)
     return destino
 
 
-def cena_ranking_capa(titulo: str, subtitulo: str, destino: Path) -> Path:
+def cena_ranking_capa(titulo: str, destino: Path) -> Path:
     img = fundo(VW, VH)
     d = ImageDraw.Draw(img)
     pilula(d, (VM, 300), "TOP 5", fonte("black", 64), config.COR_DESTAQUE, config.COR_FUNDO, pad=(40, 18))
-    y = texto_bloco(d, (VM, 440), titulo.upper(), fonte("black", 96), config.COR_TEXTO, VW - 2 * VM, 5, espaco=1.05)
-    texto_bloco(d, (VM, y + 40), subtitulo, fonte("semibold", 46), CINZA, VW - 2 * VM, 3)
+    texto_bloco(d, (VM, 440), titulo.upper(), fonte("black", 96), config.COR_TEXTO, VW - 2 * VM, 5, espaco=1.05)
     d.text((VM, 1180), config.MARCA, font=fonte("black", 52), fill=config.COR_DESTAQUE)
     _rodape_video(d)
     img.save(destino)

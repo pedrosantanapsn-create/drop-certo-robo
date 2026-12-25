@@ -635,7 +635,7 @@ def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
 
 def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
     """Primeira frase falada: curta, para prender nos 2 primeiros segundos. O critério completo do ranking
-    continua escrito na capa e na legenda (CDC art. 37: o consumidor vê como a lista foi feita)."""
+    fica na legenda do post, fora da tela do vídeo (CDC art. 37: o consumidor vê como a lista foi feita)."""
     ate = f" até {int(teto)} reais" if teto else ""
     if modo == "custo":
         return f"{quantos} {titulo}{ate} com bom custo-benefício."
@@ -680,8 +680,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
 
         titulo_video = _titulo(titulo, teto, modo)
         criterio = CRITERIOS.get(modo, CRITERIOS["avaliados"])
-        montar_capa = arte.capa_ranking if config.CAPA_PRODUTO else (lambda t, s, _, d: arte.cena_ranking_capa(t, s, d))
-        capa = montar_capa(titulo_video, f"Ranking {criterio}", fotos, pasta / "capa.jpg")
+        montar_capa = arte.capa_ranking if config.CAPA_PRODUTO else (lambda t, _, d: arte.cena_ranking_capa(t, d))
+        capa = montar_capa(titulo_video, fotos, pasta / "capa.jpg")
         cenas = [(capa, 1.3)]
         falas = [_abertura(len(itens), titulo, teto, modo)]
         for pos in range(len(itens), 0, -1):
