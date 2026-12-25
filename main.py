@@ -22,7 +22,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, whatsapp, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
+from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, whatsapp, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, quero, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
 from robo.produto import Produto, _para_float, baixar_imagens, buscar_produto, formatar_preco, ler_mensagem
 
 AJUDA = """🤖 Robô Drop Certo
@@ -80,6 +80,7 @@ Comandos:
 /video_top fone bluetooth até 100 — vídeo "Top 5" na hora · /cancelar_top cancela o próximo do dia
 /tema mouse sem fio até 120 — põe um tema na fila do Top 5 · /temas mostra a fila e as visualizações
 /top_ml mouse sem fio até 120 — testa o que o Mercado Livre devolve para um tema do Top 5 (não publica)
+/quero — teste do "Comente QUERO" no Top 5 do Instagram · /quero testar liga por 7 dias · /quero desligar para
 /musica (mande o áudio) · /musicas · /tirar_musica N — músicas de fundo dos vídeos
 /cupom CODIGO descrição — cupom no canal com passo a passo; "hora: 00:00" agenda (/cupom sozinho = modelo)
 /cupons — cupons agendados · /cancelar_cupom CODIGO
@@ -914,6 +915,8 @@ def tratar(mensagem: dict) -> None:
         telegram.enviar_texto(chat_id, ranking.diagnostico_ml(" ".join(texto.split()[1:])))
     elif comando == "/temas":
         telegram.enviar_texto(chat_id, ranking.resumo_temas())
+    elif comando == "/quero":
+        telegram.enviar_texto(chat_id, quero.comando(" ".join(texto.split()[1:])))
     elif comando == "/tema":
         telegram.enviar_texto(chat_id, ranking.tema_do_comando(" ".join(texto.split()[1:])))
     elif comando in ("/musicas", "/musica"):
