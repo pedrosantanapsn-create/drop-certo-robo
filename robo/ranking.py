@@ -25,7 +25,7 @@ from pathlib import Path
 
 import requests
 
-from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, rastreio, relatorio,
+from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
                shopee, sugestoes, supabase, telegram, tiktok, video)
 from .fila import FUSO
 from .produto import formatar_preco
@@ -645,9 +645,11 @@ def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
 
 
 def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], enviar,
-             reservado: bool, modo: str = "avaliados", origem: str = "pedido") -> list[str]:
+             reservado: bool, modo: str = "avaliados", origem: str = "pedido",
+             hora_do_post: int | None = None) -> list[str]:
     """Monta o vídeo e publica. Devolve as linhas de status."""
     status: list[str] = []
+    automacao = ""
     pasta = Path(tempfile.mkdtemp(prefix="top5_"))
     try:
         try:
@@ -669,6 +671,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                 except Exception:  # noqa: BLE001
                     url = None
             if url:
+                item["imagem"] = url            # o cartão do direct (QUERO) usa a mesma foto
                 try:
                     r = requests.get(url, timeout=30)
                     r.raise_for_status()
@@ -699,6 +702,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         caminho, com_voz = video.renderizar(cenas, " ".join(falas), pasta, "top5.mp4")
         status.append("• Vídeo: pronto" + (" com narração" if com_voz else " (sem narração)"))
 
+        # Teste "Comente QUERO": só muda a última cena e a última frase, e só no Reels (o TikTok não manda direct)
+        video_quero = None
+        if instagram.ativo() and quero.e_a_vez(hora_do_post):
+            try:
+                cenas_quero = [*cenas[:-1], (arte.cena_ranking_fim(pasta / "fim_quero.png", quero=True), 1.0)]
+                falas_quero = [*falas[:-1], "Qual você levaria? Comenta QUERO que eu te mando os links no direct!"]
+                video_quero, _ = video.renderizar(cenas_quero, " ".join(falas_quero), pasta, "top5_quero.mp4")
+            except Exception as erro:  # noqa: BLE001
+                status.append(f"• Comente QUERO: vídeo falhou, sai o comum ({str(erro)[:100]})")
+
         linhas_lista = [f"{p}. {curtos[p - 1]} — {formatar_preco(itens[p - 1]['preco'])}"
                         + (f" ({itens[p - 1]['motivo']})" if itens[p - 1].get("motivo") else "")
                         for p in range(1, len(itens) + 1)]
@@ -707,6 +720,11 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
                                    *linhas_lista, "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
                                    "", config.AVISO_LEGAL, hashtags])
+
+        chamada_links = f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}"
+        legenda_quero = legenda_redes.replace(
+            chamada_links, "💬 Comente QUERO e receba os links no direct (olhe também em Solicitações)\n"
+                           f"🛒 Ou pegue no canal do Telegram e na bio · {config.ARROBA}")
 
         # Canal do Telegram: capa + lista com os 5 links rastreados
         if config.CANAL_ID:
@@ -732,7 +750,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         if instagram.ativo() and (reservado or not limite_ig
                                   or relatorio.postados_hoje("instagram") < limite_ig):
             try:
-                status.append(f"• Instagram: Reels publicado ✅ {instagram.publicar_reels(caminho, legenda_redes, capa=capa)}")
+                saiu = ""
+                if video_quero:
+                    try:
+                        saiu, automacao = quero.publicar_reels(video_quero, legenda_quero, capa, itens, curtos)
+                        status.append("• Comente QUERO: ligado neste Reels")
+                    except quero.NaoPublicou as erro:
+                        video_quero = None
+                        status.append(f"• Comente QUERO: não ligou, saiu o vídeo comum ({str(erro)[:140]})")
+                saiu = saiu or instagram.publicar_reels(caminho, legenda_redes, capa=capa)
+                status.append(f"• Instagram: Reels publicado ✅ {saiu}")
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Instagram: erro — {str(erro)[:160]}")
         elif instagram.ativo():
@@ -753,7 +780,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
 
         if config.ADMIN_CHAT_ID:
             try:
-                telegram.enviar_video(config.ADMIN_CHAT_ID, caminho, f"🏆 Top {len(itens)}: {titulo_video}")
+                telegram.enviar_video(config.ADMIN_CHAT_ID, video_quero or caminho, f"🏆 Top {len(itens)}: {titulo_video}")
             except Exception:  # noqa: BLE001
                 pass
         relatorio.registrar_post(f"Top {len(itens)} {titulo_video}", None,
@@ -761,7 +788,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje(), "modo": modo,
                                                    "origem": origem, "titulo": titulo_video[:60],
                                                    "ig": _id_zernio(status, "Instagram"),
-                                                   "tt": _id_zernio(status, "TikTok")}])[-80:]
+                                                   "tt": _id_zernio(status, "TikTok"),
+                                                   **({"quero": automacao} if automacao else {})}])[-80:]
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(historico))
         try:
             from . import alertas
@@ -795,6 +823,10 @@ def se_for_hora(enviar) -> bool:
         medir(enviar)
     except Exception as erro:  # noqa: BLE001
         print(f"::warning::Top 5 medição: {str(erro)[:160]}")
+    try:
+        quero.fechar_se_acabou(enviar)
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Comente QUERO: {str(erro)[:160]}")
     for turno in turnos():
         try:
             fez = _turno_se_for_hora(turno, enviar) or fez
@@ -877,7 +909,7 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             com_link = _receber_links_ml(estado["ml"])
             if len(com_link) >= 3:
                 publicar(palavra, titulo, teto, com_link, enviar, reservado=True, modo="vendidos",
-                         origem=estado.get("origem", "rodizio"))
+                         origem=estado.get("origem", "rodizio"), hora_do_post=hora_do_post)
                 return True
             if len(estado.get("itens") or []) < 3:
                 enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la e não "
@@ -887,7 +919,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la. "
                    "Vou publicar a lista de reserva da Shopee.")
         publicar(palavra, titulo, teto, estado["itens"], enviar, reservado=True,
-                 modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"))
+                 modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"),
+                 hora_do_post=hora_do_post)
         return True
     marcar_proximo(agora + timedelta(hours=5))
     return False
@@ -921,7 +954,7 @@ def _metricas(post_id: str) -> dict | None:
     if a.get("views") is None and a.get("impressions") is None:
         return None
     return {"views": int(a.get("views") or a.get("impressions") or 0), "curtidas": int(a.get("likes") or 0),
-            "envios": int(a.get("shares") or 0)}
+            "envios": int(a.get("shares") or 0), "comentarios": int(a.get("comments") or 0)}
 
 
 def medir(enviar=None) -> int:
@@ -958,13 +991,14 @@ def medir(enviar=None) -> int:
                 continue
             if m:
                 h[f"{rede}_views"], h[f"{rede}_curtidas"], h[f"{rede}_envios"] = m["views"], m["curtidas"], m["envios"]
+                h[f"{rede}_comentarios"] = m["comentarios"]
                 medidos += 1
     if medidos:
         atual = _ler(CHAVE_HISTORICO, [])         # outro Top 5 pode ter entrado enquanto media
         por_chave = {(h.get("palavra"), h.get("data")): h for h in historico}
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(
             [{**h, **{k: v for k, v in por_chave.get((h.get("palavra"), h.get("data")), {}).items()
-                      if k.endswith(("_views", "_curtidas", "_envios"))}} for h in atual], ensure_ascii=False))
+                      if k.endswith(("_views", "_curtidas", "_envios", "_comentarios"))}} for h in atual], ensure_ascii=False))
     return medidos
 
 
