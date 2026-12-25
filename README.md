@@ -146,6 +146,7 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `ML_MATT_WORD` / `ML_MATT_TOOL` | seus códigos | link de afiliada do ML |
 | `VOZ_KOKORO` / `VELOCIDADE_VOZ` / `VARIAR_VOZ` | pm_santa / 1.1 / true | narração (com VARIAR_VOZ cada modelo usa uma voz: Santa, Dora, Alex) |
 | `VIDEO_TOP` | true | vídeos Top 5 diários |
+| `CAPA_PRODUTO` | true | o vídeo começa numa capa com o produto grande, o preço e o mascote pequeno no canto (`false` volta à abertura só com o mascote) |
 | `TOP_POR_DIA` | 2 | quantos Top 5 por dia: 2 (12h e 20h) ou 1 (só 20h) |
 | `TOP5_MERCADO_LIVRE` | true | Top 5 com os mais vendidos do Mercado Livre quando o ajudante está ligado (ele gera os meli.la); a Shopee fica de reserva |
 | `TOP5_ML_SEM_PRECO` | true | o Mercado Livre não libera o preço pela API: o Top 5 dele sai sem preço ("preço de hoje no link") e sem "até R$ X"; `false` volta a exigir preço (na prática, sai a Shopee) |
@@ -160,7 +161,7 @@ segredo `GITHUB_TOKEN_ROBO`).
 - Post do canal: "(ANÚNCIO) #publi · link de afiliado" e "Preço visto em dd/mm hh:mm, pode mudar".
 - "📉 Menor preço em 30 dias" só com 7 dias ou mais de histórico próprio (nunca inventado).
 
-- Todo post leva **#publi** e o aviso de link de afiliado (CONAR, CDC art. 36); na Amazon também
+- Todo post leva **#publi** e o aviso de link de afiliado (CONAR, CDC art. 36); na tela dos vídeos fica só o "#publi", e o resto vai na legenda; na Amazon também
   "Como Associado da Amazon, eu ganho com compras qualificadas.".
 - Preço com data/hora; site esconde o preço da Amazon após 24 h; "de R$" só quando é verdade e é apagado
   quando deixa de ser; ofertas esgotadas saem do site (CDC art. 37).

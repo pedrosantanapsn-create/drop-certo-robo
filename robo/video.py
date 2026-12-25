@@ -141,10 +141,11 @@ def _limpar(palavra: str) -> str:
 # ---------------------------------------------------------------------------
 # Cenas
 # ---------------------------------------------------------------------------
-def _clipe(quadro: Path, segundos: float, destino: Path, indice: int) -> Path:
+def _clipe(quadro: Path, segundos: float, destino: Path, indice: int, inteiro: bool = False) -> Path:
+    """Quadro parado com zoom leve. `inteiro` = começa sem corte nenhum (para o 1º quadro servir de capa)."""
     quadros = max(int(segundos * FPS), 1)
     # Alterna aproximação e afastamento, com zoom um pouco mais forte que antes
-    if (indice % 2 == 0) == bool(modelo_atual.get("zoom_entra", True)):
+    if inteiro or (indice % 2 == 0) == bool(modelo_atual.get("zoom_entra", True)):
         zoom = f"1+0.09*on/{quadros}"
     else:
         zoom = f"1.09-0.09*on/{quadros}"
@@ -228,12 +229,58 @@ def gerar_video(p: Produto, t: dict, fotos: list[Path], pasta: Path) -> tuple[Pa
         if len(extras) > 1:
             cenas[-2:-2] = [(extras[1], 1.0)]
     abertura = None
-    if config.MASCOTE_NOS_AUTOMATICOS:
+    capa = capa_do_post(p, t, fotos, pasta)
+    if capa:
+        try:
+            abertura = abertura_com_produto(capa, pasta)
+        except Exception as erro:  # noqa: BLE001
+            print(f"::warning::Capa na abertura: {str(erro)[:140]}")
+    if not abertura and config.MASCOTE_NOS_AUTOMATICOS:      # sem foto do produto: abertura antiga
         try:
             abertura = _abertura_mascote(str(t.get("gancho") or t.get("titulo") or ""), pasta)
         except Exception as erro:  # noqa: BLE001
             print(f"::warning::Mascote na abertura: {str(erro)[:140]}")
     return renderizar(cenas, t["narracao"], pasta, abertura=abertura)
+
+
+def capa_do_post(p: Produto, t: dict, fotos: list[Path], pasta: Path) -> Path | None:
+    """Capa 1080x1920 com o produto em destaque. None = desligada, sem foto ou foto que não abre."""
+    if not (config.CAPA_PRODUTO and fotos):
+        return None
+    try:
+        from PIL import Image
+        with Image.open(fotos[0]) as foto:
+            foto.verify()
+        return arte.capa_produto(p, str(t.get("gancho") or ""), str(t.get("titulo_curto") or p.nome), fotos[0],
+                                 pasta / "capa_video.jpg")
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Capa com o produto: {str(erro)[:140]}")
+        return None
+
+
+def abertura_com_produto(capa: Path, pasta: Path) -> tuple[Path, float, None]:
+    """(clipe, segundos, None): a capa parada, com o mascote acenando no círculo do canto.
+
+    O Instagram e o TikTok usam um quadro do começo do vídeo como capa quando não recebem (ou ignoram) a imagem
+    enviada. Por isso o vídeo já COMEÇA na capa: qualquer quadro da abertura mostra o produto e o preço.
+    """
+    from . import montagem
+    seg = max(config.MASCOTE_AUTO_SEGUNDOS, 0.8)
+    clipe = pasta / "abertura_auto.mp4"
+    entradas = ["-loop", "1", "-framerate", str(FPS), "-i", str(capa)]
+    filtro = "[0:v]scale=1080:1920,setsar=1[v]"
+    achada = montagem.animacao_mascote(pasta) if config.MASCOTE_NOS_AUTOMATICOS else None
+    if achada:
+        x, y, lado = arte.MASCOTE_CAPA
+        mascara = pasta / "mascara_mascote.png"
+        arte.mascara_mascote().save(mascara)
+        entradas += ["-i", str(achada), "-loop", "1", "-framerate", str(FPS), "-i", str(mascara)]
+        filtro = (f"[1:v]fps={FPS},crop=iw*0.94:iw*0.94:(iw-ow)/2:ih*0.24,scale={lado}:{lado},"
+                  f"tpad=stop_mode=clone:stop_duration=5,format=rgba[m];[2:v]format=gray[k];[m][k]alphamerge[c];"
+                  f"[0:v]scale=1080:1920,setsar=1[f];[f][c]overlay={x}:{y}[v]")
+    _rodar(["ffmpeg", "-y", *entradas, "-filter_complex", filtro + f";[v]fps={FPS},format=yuv420p[s]", "-map", "[s]",
+            "-t", f"{seg + TRANSICAO:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(clipe)])
+    return clipe, seg, None
 
 
 def _abertura_mascote(frase: str, pasta: Path) -> tuple[Path, float, Path | None] | None:
@@ -271,7 +318,8 @@ def renderizar(cenas: list[tuple[Path, float]], texto_narracao: str, pasta: Path
     clipes = []
     for i, ((q, _), seg) in enumerate(zip(cenas, duracoes)):
         extra = TRANSICAO if i < len(cenas) - 1 else 0
-        clipes.append(_clipe(q, seg + extra, pasta / f"clipe_{i}.mp4", i))
+        clipes.append(_clipe(q, seg + extra, pasta / f"clipe_{i}.mp4", i,
+                             inteiro=i == 0 and not abertura))
 
     if abertura:                                          # o mascote é o "clipe zero"
         clipes.insert(0, abertura[0])
