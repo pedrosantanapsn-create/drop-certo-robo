@@ -463,16 +463,26 @@ def _fichas(texto: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]{2,}", _sem_acento(texto.lower())))
 
 
+RE_KIT = re.compile(r"\bkit\b|\bcombo\b|\bconjunto\b|\+|\bteclado e mouse\b|\bmouse e teclado\b|\be mouse\b|"
+                    r"\bcom mouse\b|\b\d+ ?(?:unidades|pe[cç]as|un)\b|\bpack\b", re.I)
+
+
+def _mesmo_modelo(pedido: set[str], modelo: str, nome: str) -> bool:
+    """O anúncio é o MESMO produto do modelo pedido? Tem todas as palavras do modelo e não é kit/combo com
+    outro item (a não ser que o modelo pedido já seja um kit). Sem isso o vídeo mostraria o kit teclado + mouse
+    no lugar do teclado, e a comparação de preço misturaria kit com produto avulso."""
+    return pedido <= _fichas(nome) and (bool(RE_KIT.search(modelo)) or not RE_KIT.search(nome))
+
+
 def _achar_no_catalogo(modelo: str) -> str | None:
     """Código de catálogo (MLB…) do modelo indicado, pela busca oficial de produtos da API. Só aceita um
     resultado cujo nome traga TODAS as palavras do modelo (marca e código, ex.: 'logitech k380s'), para não
     trocar um produto por outro parecido."""
-    achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=5).get("results") or []
+    achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=10).get("results") or []
     pedido = _fichas(modelo)
-    for a in achados:
-        if a.get("id") and pedido <= _fichas(str(a.get("name") or "")):
-            return str(a["id"])
-    return None
+    bons = [a for a in achados if a.get("id") and _mesmo_modelo(pedido, modelo, str(a.get("name") or ""))]
+    # entre os que servem, o de nome mais enxuto (menos palavras além do modelo) é o produto "puro"
+    return str(min(bons, key=lambda a: len(_fichas(str(a.get("name") or ""))))["id"]) if bons else None
 
 
 def diagnostico_modelo(texto: str) -> str:
@@ -481,14 +491,15 @@ def diagnostico_modelo(texto: str) -> str:
     if len(modelo) < 4:
         return "Use assim: /top_modelo logitech k380s"
     try:
-        achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=5).get("results") or []
+        achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=10).get("results") or []
     except Exception as erro:  # noqa: BLE001
         return f"🔎 Modelo '{modelo}'\n\n❌ A busca de produtos da API respondeu com erro: {str(erro)[:300]}"
     escolhido = _achar_no_catalogo(modelo) if achados else None
     linhas = [f"🔎 Modelo '{modelo}': a API devolveu {len(achados)} produto(s) de catálogo.", ""]
-    linhas += [f"{'✅' if a.get('id') == escolhido else '•'} {str(a.get('name') or '')[:70]} ({a.get('id')})" for a in achados]
+    linhas += [f"{'✅' if a.get('id') == escolhido else '🚫 kit' if RE_KIT.search(str(a.get('name') or '')) and not RE_KIT.search(modelo) else '•'} "
+               f"{str(a.get('name') or '')[:70]} ({a.get('id')})" for a in achados]
     linhas += ["", "O robô usaria o marcado com ✅." if escolhido
-               else "Nenhum resultado tem todas as palavras do modelo: o robô não usaria nenhum.", "Nada foi publicado."]
+               else "Nenhum resultado serve (falta palavra do modelo ou é kit com outro produto): o robô não usaria nenhum.", "Nada foi publicado."]
     return "\n".join(linhas)
 
 
@@ -553,7 +564,7 @@ def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
         if not fichas:
             continue
         ofertas: list[dict] = []
-        do_feed = [a for a in feed if fichas <= _fichas(a["nome"]) and _e_do_tipo(a["nome"], palavra)]
+        do_feed = [a for a in feed if _mesmo_modelo(fichas, it["modelo"], a["nome"]) and _e_do_tipo(a["nome"], palavra)]
         if do_feed:
             a = min(do_feed, key=lambda a: a["preco"])
             try:
@@ -567,7 +578,7 @@ def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
                 bons = []
                 for n in shopee.buscar(it["modelo"], shopee.ORDEM_MAIS_VENDIDOS, 20):
                     nome, preco = str(n.get("productName") or ""), sugestoes._num(n.get("priceMin"), None)
-                    if (preco and fichas <= _fichas(nome) and _e_do_tipo(nome, palavra)
+                    if (preco and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, palavra)
                             and sugestoes._num(n.get("ratingStar")) >= 4.5 and int(sugestoes._num(n.get("sales"))) >= 50):
                         bons.append((int(sugestoes._num(n.get("sales"))), preco, n))
                 # muito abaixo da outra loja costuma ser peça, outra versão ou anúncio enganoso: fica de fora
@@ -618,8 +629,8 @@ def _oferta_amazon(it: dict, fichas: set[str], palavra: str, piso: float) -> dic
             continue
         for a in (l.get("dados") or {}).get("resultado") or []:
             nome, preco, asin = str(a.get("nome") or ""), sugestoes._num(a.get("preco"), None), str(a.get("id") or "")
-            if (preco and preco >= piso and re.fullmatch(r"[A-Z0-9]{10}", asin) and fichas <= _fichas(nome)
-                    and _e_do_tipo(nome, palavra)):
+            if (preco and preco >= piso and re.fullmatch(r"[A-Z0-9]{10}", asin)
+                    and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, palavra)):
                 achados.append((preco, asin))
         try:
             ajudante._mudar(l["id"], {"status": "importado"})
