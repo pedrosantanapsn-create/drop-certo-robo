@@ -148,6 +148,7 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `VIDEO_TOP` | true | vídeos Top 5 diários |
 | `TOP_POR_DIA` | 2 | quantos Top 5 por dia: 2 (12h e 20h) ou 1 (só 20h) |
 | `TOP5_MERCADO_LIVRE` | true | Top 5 com os mais vendidos do Mercado Livre quando o ajudante está ligado (ele gera os meli.la); a Shopee fica de reserva |
+| `TOP5_ML_SEM_PRECO` | true | o Mercado Livre não libera o preço pela API: o Top 5 dele sai sem preço ("preço de hoje no link") e sem "até R$ X"; `false` volta a exigir preço (na prática, sai a Shopee) |
 | `MUSICA_FUNDO` / `VOLUME_MUSICA` | true / 0.12 | música da biblioteca por baixo da narração |
 
 **Supabase:** tabelas `produtos` (site), `config` (estado do robô), `cliques` (só inserção pública);
