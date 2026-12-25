@@ -159,8 +159,43 @@ def _tema_valido(t) -> dict | None:
         return None
     if teto is not None and not 10 <= teto <= 5000:
         return None
-    return {"palavra": palavra, "titulo": titulo, "teto": teto, "tecnologia": bool(t.get("tecnologia", True)),
-            "origem": str(t.get("origem") or "pesquisa")[:20]}
+    limpo = {"palavra": palavra, "titulo": titulo, "teto": teto, "tecnologia": bool(t.get("tecnologia", True)),
+             "origem": str(t.get("origem") or "pesquisa")[:20]}
+    escolhidos = _produtos_validos(t.get("produtos"))
+    if escolhidos:
+        limpo["produtos"] = escolhidos
+    return limpo
+
+
+MAX_ESCOLHIDOS = 8
+RE_MOTIVO_PROIBIDO = re.compile(r"r\$|\d\s*%|https?:|[<>{}\\]|\bmelhor do mundo\b|\bgarantid|\bcura\b|\bmilagr", re.I)
+
+
+def _produtos_validos(lista) -> list[dict]:
+    """Produtos indicados pela pesquisa para um tema: o modelo (nome, que o robô procura no catálogo do Mercado
+    Livre) ou o código de catálogo (MLB…), um motivo curto e a fonte. O motivo não pode trazer preço, desconto, link nem promessa (CDC art. 37): o robô não
+    tem como conferir isso na hora do vídeo."""
+    bons, vistos = [], set()
+    for x in lista if isinstance(lista, list) else []:
+        if not isinstance(x, dict):
+            continue
+        codigo = str(x.get("ml") or "").strip().upper()
+        motivo = re.sub(r"\s+", " ", str(x.get("motivo") or "")).strip().rstrip(".")
+        fonte = str(x.get("fonte") or "").strip()
+        nome = re.sub(r"\s+", " ", str(x.get("nome") or "")).strip()
+        if codigo and not re.fullmatch(r"MLB\d{5,12}", codigo):
+            continue
+        if not codigo and (not 4 <= len(nome) <= 60 or re.search(r"[<>{}\\]|https?:|r\$", nome, re.I)):
+            continue
+        if (codigo or nome.lower()) in vistos:
+            continue
+        if not 8 <= len(motivo) <= 70 or RE_MOTIVO_PROIBIDO.search(motivo):
+            continue
+        if not re.fullmatch(r"https://[^\s<>\"']{4,200}", fonte):
+            continue
+        vistos.add(codigo or nome.lower())
+        bons.append({**({"ml": codigo} if codigo else {"nome": nome}), "motivo": motivo, "fonte": fonte})
+    return bons[:MAX_ESCOLHIDOS]
 
 
 def temas() -> list[dict]:
@@ -421,6 +456,70 @@ def _ml_com_ou_sem_preco(palavra: str, teto: float | None, quantos: int = 5) -> 
         itens, diag2 = _ml_candidatos(palavra, None, quantos, sem_preco=True)
         diag = {**diag2, "sem_preco": diag.get("sem_preco", 0), "erros": diag.get("erros", {}), "lista_sem_preco": True}
     return itens, diag
+
+
+def _fichas(texto: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{2,}", _sem_acento(texto.lower())))
+
+
+def _achar_no_catalogo(modelo: str) -> str | None:
+    """Código de catálogo (MLB…) do modelo indicado, pela busca oficial de produtos da API. Só aceita um
+    resultado cujo nome traga TODAS as palavras do modelo (marca e código, ex.: 'logitech k380s'), para não
+    trocar um produto por outro parecido."""
+    achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=5).get("results") or []
+    pedido = _fichas(modelo)
+    for a in achados:
+        if a.get("id") and pedido <= _fichas(str(a.get("name") or "")):
+            return str(a["id"])
+    return None
+
+
+def diagnostico_modelo(texto: str) -> str:
+    """/top_modelo logitech k380s — mostra se o robô acha um modelo no catálogo do Mercado Livre. Não publica."""
+    modelo = texto.strip()
+    if len(modelo) < 4:
+        return "Use assim: /top_modelo logitech k380s"
+    try:
+        achados = mercadolivre._get("/products/search", status="active", site_id="MLB", q=modelo, limit=5).get("results") or []
+    except Exception as erro:  # noqa: BLE001
+        return f"🔎 Modelo '{modelo}'\n\n❌ A busca de produtos da API respondeu com erro: {str(erro)[:300]}"
+    escolhido = _achar_no_catalogo(modelo) if achados else None
+    linhas = [f"🔎 Modelo '{modelo}': a API devolveu {len(achados)} produto(s) de catálogo.", ""]
+    linhas += [f"{'✅' if a.get('id') == escolhido else '•'} {str(a.get('name') or '')[:70]} ({a.get('id')})" for a in achados]
+    linhas += ["", "O robô usaria o marcado com ✅." if escolhido
+               else "Nenhum resultado tem todas as palavras do modelo: o robô não usaria nenhum.", "Nada foi publicado."]
+    return "\n".join(linhas)
+
+
+def buscar_ml_escolhidos(tema: dict, quantos: int = 5) -> list[dict]:
+    """Produtos que a pesquisa indicou para o tema, conferidos na API do Mercado Livre (existe, está ativo e é
+    do tipo do tema). Saem sem preço, na ordem em que a pesquisa indicou. Menos de 3: devolve vazio."""
+    itens = []
+    for x in tema.get("produtos") or []:
+        try:
+            codigo = x.get("ml") or _achar_no_catalogo(x["nome"])
+            if not codigo:
+                print(f"Top 5 escolhidos: não achei '{x.get('nome')}' no catálogo do Mercado Livre")
+                continue
+            prod = mercadolivre._get(f"/products/{codigo}")
+        except Exception as erro:  # noqa: BLE001
+            print(f"::warning::Top 5 escolhidos {x.get('ml') or x.get('nome')}: {str(erro)[:100]}")
+            continue
+        x = {**x, "ml": codigo}
+        nome = str(prod.get("name") or "")
+        if not nome or prod.get("status", "active") != "active" or not _e_do_tipo(nome, tema["palavra"]):
+            print(f"Top 5 escolhidos: {x['ml']} ficou de fora ({nome[:50] or 'sem nome'})")
+            continue
+        if any(_parecidos(nome, e["nome"]) for e in itens):
+            continue
+        fotos = prod.get("pictures") or []
+        itens.append({"nome": nome, "preco": None, "nota": None, "vendas": None,
+                      "imagem": fotos[0].get("url") if fotos else None, "id_ml": x["ml"], "chave_ml": x["ml"],
+                      "loja": "Mercado Livre", "posicao": 0, "link": f"https://www.mercadolivre.com.br/p/{x['ml']}",
+                      "motivo": x["motivo"], "fonte": x["fonte"]})
+        if len(itens) >= quantos:
+            break
+    return itens if len(itens) >= 3 else []
 
 
 def _sem_preco(itens: list[dict]) -> bool:
@@ -769,11 +868,14 @@ def _preco_falado(valor: float) -> str:
 # ---------------------------------------------------------------------------
 CRITERIOS = {"avaliados": "pela nota e pelas vendas de quem comprou",
              "custo": "pela ficha técnica, preço e avaliação dos compradores",
-             "vendidos": "pela posição entre os mais vendidos da categoria no Mercado Livre"}
+             "vendidos": "pela posição entre os mais vendidos da categoria no Mercado Livre",
+             "selecao": "feito com a escolha do Drop Certo, a partir de análises e avaliações públicas, "
+                        "sem ordem de melhor para pior"}
 
 
 def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
     base = (f"custo-benefício: {titulo}" if modo == "custo"
+            else f"{titulo} que a gente indica" if modo == "selecao"
             else f"{titulo} mais vendidos" if modo == "vendidos" else f"{titulo} mais bem avaliados")
     return base + (f" até R$ {int(teto)}" if teto else "")
 
@@ -784,6 +886,8 @@ def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
     ate = f" até {int(teto)} reais" if teto else ""
     if modo == "custo":
         return f"{quantos} {titulo}{ate} com bom custo-benefício."
+    if modo == "selecao":
+        return f"{quantos} {titulo} que a gente indica, e o porquê de cada um."
     if modo == "vendidos":
         return f"{quantos} {titulo}{ate} entre os mais vendidos do Mercado Livre."
     return f"{quantos} {titulo}{ate} com nota alta de quem comprou."
@@ -973,7 +1077,10 @@ def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados", hora_p
         valor = f" — {formatar_preco(it['preco'])}" if it.get("preco") else ""
         linhas.append(f"{p}. {it['nome'][:60]}{valor}{extra}")
         if it.get("motivo"):
-            linhas.append(f"   ↳ {it['motivo']}")
+            linhas.append(f"   ↳ {it['motivo']}" + (f" (fonte: {it['fonte']})" if it.get("fonte") else ""))
+    if modo == "selecao":
+        linhas += ["", "Esses produtos e motivos vieram da pesquisa semanal. Confira antes: se algum motivo "
+                       "estiver errado, cancele."]
     linhas += ["", "Não gostou? Mande /cancelar_top (o horário volta para os posts comuns)."]
     return "\n".join(linhas)
 
@@ -1021,7 +1128,7 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
     if not estado:
         grupo = dias[agora.weekday()]
         modo_da_vez = "custo" if len(_ler(CHAVE_HISTORICO, [])) % 2 == 0 else "avaliados"   # alterna os formatos
-        itens, itens_ml, origem, tecnologia = [], [], "rodizio", True
+        itens, itens_ml, origem, tecnologia, modo_ml = [], [], "rodizio", True, "vendidos"
         usar_ml = ml_no_top()
         tema = _proximo_tema()
         if tema:                         # tema pesquisado (tendência) primeiro; sai da lista mesmo se não der certo
@@ -1029,22 +1136,30 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             if not tema["tecnologia"]:
                 _fora_da_tecnologia.add(tema["palavra"])
             categoria = (tema["palavra"], tema["titulo"], tema["teto"])
-            itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
+            if usar_ml and tema.get("produtos"):          # produtos indicados pela pesquisa vêm na frente
+                try:
+                    itens_ml = buscar_ml_escolhidos(tema)
+                except Exception as erro:  # noqa: BLE001
+                    print(f"::warning::Top 5 escolhidos: {str(erro)[:150]}")
+                modo_ml = "selecao" if itens_ml else "vendidos"
+            if not itens_ml:
+                itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
             modo, itens = _buscar_itens(categoria, modo_da_vez)
             origem, tecnologia = tema["origem"], tema["tecnologia"]
         if len(itens) < 3 and len(itens_ml) < 3:      # sem tema, ou o tema não achou produtos: rodízio fixo
             categoria = escolher_categoria(grupo)
             itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
             modo, itens = _buscar_itens(categoria, modo_da_vez)
-            origem, tecnologia = "rodizio", True
+            origem, tecnologia, modo_ml = "rodizio", True, "vendidos"
         if len(itens_ml) >= 3:           # Mercado Livre na frente; a lista da Shopee fica de reserva
             _pedir_links_ml(itens_ml, f"{_hoje()}:{hora_do_post}")
             supabase.gravar_config(chave_estado, json.dumps({
                 "data": _hoje(), "fase": "previa", "categoria": categoria, "itens": itens if len(itens) >= 3 else [],
-                "modo": modo, "ml": itens_ml, "origem": origem, "tecnologia": tecnologia}, ensure_ascii=False))
+                "modo": modo, "ml": itens_ml, "modo_ml": modo_ml, "origem": origem, "tecnologia": tecnologia},
+                ensure_ascii=False))
             hora_post = agora.replace(hour=hora_do_post, minute=0, second=0, microsecond=0)
             supabase.gravar_config(chave_proximo, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
-            enviar(_previa(categoria, itens_ml, "vendidos", hora_do_post)
+            enviar(_previa(categoria, itens_ml, modo_ml, hora_do_post)
                    + ("\n(tema da lista de pesquisa)" if origem != "rodizio" else "")
                    + "\n\n🧩 Pedi os links meli.la ao ajudante. Se não chegarem até a hora do vídeo, "
                    + ("sai a lista da Shopee no lugar." if len(itens) >= 3 else "o vídeo não sai."))
@@ -1073,7 +1188,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
         if estado.get("ml"):
             com_link = _receber_links_ml(estado["ml"])
             if len(com_link) >= 3:
-                publicar(palavra, titulo, teto, com_link, enviar, reservado=True, modo="vendidos",
+                publicar(palavra, titulo, teto, com_link, enviar, reservado=True,
+                         modo=estado.get("modo_ml", "vendidos"),
                          origem=estado.get("origem", "rodizio"), hora_do_post=hora_do_post)
                 return True
             if len(estado.get("itens") or []) < 3:
@@ -1172,6 +1288,7 @@ def resumo_temas() -> str:
     linhas = ["🗂️ Temas na fila do Top 5 (usados antes do rodízio fixo):"]
     fila_temas = temas()
     linhas += [f"{i}. {t['titulo']}" + (f" até R$ {int(t['teto'])}" if t["teto"] else "") + f" · {t['origem']}"
+               + (f" · {len(t['produtos'])} produtos indicados" if t.get("produtos") else "")
                for i, t in enumerate(fila_temas, 1)] or ["(vazia: o robô usa o rodízio fixo)"]
     linhas += ["", "📊 Últimos Top 5 (visualizações no Instagram · TikTok):"]
     ultimos = _ler(CHAVE_HISTORICO, [])[-14:]
