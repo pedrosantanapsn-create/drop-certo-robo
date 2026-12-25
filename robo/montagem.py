@@ -62,7 +62,7 @@ def _base(pasta: Path) -> Path:
     for y in range(1250, arte.VH):
         d.line([(0, y), (arte.VW, y)], fill=(0, 0, 0, int(190 * ((y - 1250) / (arte.VH - 1250)) ** 1.3)))
     d.text((arte.VW / 2, 1610), AVISO_IA, font=arte.fonte("semibold", 30), fill=(240, 240, 240, 255), anchor="mm")
-    d.text((arte.VW / 2, 1656), config.AVISO_LEGAL, font=arte.fonte("semibold", 26), fill=(200, 205, 212, 255), anchor="mm")
+    d.text((arte.VW / 2, 1656), config.AVISO_TELA, font=arte.fonte("semibold", 30), fill=(200, 205, 212, 255), anchor="mm")
     destino = pasta / "m_base.png"
     img.save(destino)
     return destino
@@ -82,10 +82,10 @@ def _texto_abertura(texto: str, pasta: Path) -> Path:
     w = d.textlength(marca, font=fm)
     d.rounded_rectangle(((arte.VW - w) / 2 - 34, y + 26, (arte.VW + w) / 2 + 34, y + 26 + 86), 43, fill=(242, 106, 33, 255))
     d.text((arte.VW / 2, y + 26 + 43), marca, font=fm, fill=(255, 255, 255, 255), anchor="mm")
-    fa = arte.fonte("semibold", 26)
-    wa = d.textlength(config.AVISO_LEGAL, font=fa)
+    fa = arte.fonte("semibold", 30)
+    wa = d.textlength(config.AVISO_TELA, font=fa)
     d.rounded_rectangle(((arte.VW - wa) / 2 - 22, 1632, (arte.VW + wa) / 2 + 22, 1680), 24, fill=(255, 255, 255, 215))
-    d.text((arte.VW / 2, 1656), config.AVISO_LEGAL, font=fa, fill=(70, 80, 92, 255), anchor="mm")
+    d.text((arte.VW / 2, 1656), config.AVISO_TELA, font=fa, fill=(70, 80, 92, 255), anchor="mm")
     destino = pasta / "m_abertura_texto.png"
     img.save(destino)
     return destino
@@ -106,8 +106,8 @@ def url_animacao() -> str:
     return f"{config.SUPABASE_URL}/storage/v1/object/public/{config.SUPABASE_BUCKET}/{ARQUIVO_ANIMACAO}"
 
 
-def _abertura(pasta: Path) -> tuple[Path, float] | None:
-    """(clipe de abertura, segundos). Prefere a ANIMAÇÃO fixa do mascote (/mascote); senão a imagem parada."""
+def animacao_mascote(pasta: Path) -> Path | None:
+    """Animação do mascote: a guardada pelo /mascote; senão a que vem com o robô."""
     from . import supabase
     try:
         if supabase.ativo() and (supabase.ler_config(CHAVE_ANIMACAO) or {}).get("valor") == "1":
@@ -116,11 +116,17 @@ def _abertura(pasta: Path) -> tuple[Path, float] | None:
             if r.status_code == 200 and len(r.content) > 20000:
                 arq = pasta / "m_mascote.mp4"
                 arq.write_bytes(r.content)
-                return arq, min(max(video.duracao(arq) - TRANSICAO, 1.2), ABERTURA_ANIMADA)
+                return arq
     except Exception as erro:  # noqa: BLE001
         print(f"::warning::Animação do mascote: {str(erro)[:120]}")
-    if MASCOTE_ANIMADO.exists():                 # animação que veio junto com o robô (o Certinho acenando)
-        return MASCOTE_ANIMADO, min(max(video.duracao(MASCOTE_ANIMADO) - TRANSICAO, 1.2), ABERTURA_ANIMADA)
+    return MASCOTE_ANIMADO if MASCOTE_ANIMADO.exists() else None
+
+
+def _abertura(pasta: Path) -> tuple[Path, float] | None:
+    """(clipe de abertura, segundos). Prefere a ANIMAÇÃO fixa do mascote (/mascote); senão a imagem parada."""
+    animado = animacao_mascote(pasta)
+    if animado:
+        return animado, min(max(video.duracao(animado) - TRANSICAO, 1.2), ABERTURA_ANIMADA)
     if MASCOTE.exists():
         return video._clipe(_quadro_mascote(pasta), ABERTURA + TRANSICAO, pasta / "m_abertura.mp4", 0), ABERTURA
     return None
@@ -174,8 +180,9 @@ def _cartao_cta(pasta: Path) -> Path:
     return destino
 
 
-def montar(clipes: list[Path], p: Produto, textos: dict, pasta: Path, nome: str = "video_montado.mp4") -> tuple[Path, bool]:
-    """Devolve (vídeo, tem_voz). `textos` = {gancho, beneficios} (do kit do /roteiro)."""
+def montar(clipes: list[Path], p: Produto, textos: dict, pasta: Path, nome: str = "video_montado.mp4",
+           fotos: list[Path] | None = None) -> tuple[Path, bool]:
+    """Devolve (vídeo, tem_voz). `textos` = {gancho, beneficios} (do kit do /roteiro). `fotos` = fotos da loja (capa)."""
     if not clipes:
         raise ValueError("nenhum clipe para montar")
     fala = narracao(p, textos)
@@ -183,7 +190,15 @@ def montar(clipes: list[Path], p: Produto, textos: dict, pasta: Path, nome: str 
     alvo = max((video.duracao(audio) + video.ATRASO_VOZ + 0.9) if audio else 0, 9.0)
     gancho = str(textos.get("gancho") or "Olha esse achado")
     intro = 0.0
-    if config.MASCOTE_ABERTURA:                               # o mascote vira o "clipe zero"
+    capa = video.capa_do_post(p, {**textos, "gancho": gancho}, fotos or [], pasta)
+    if capa:                                                  # a capa com o produto vira o "clipe zero"
+        try:
+            clipe_capa, intro, _ = video.abertura_com_produto(capa, pasta)
+            clipes = [clipe_capa, *clipes]
+        except Exception as erro:  # noqa: BLE001
+            capa, intro = None, 0.0
+            print(f"::warning::Capa na abertura: {str(erro)[:120]}")
+    if not capa and config.MASCOTE_ABERTURA:                  # sem foto do produto: abre com o mascote
         try:
             achada = _abertura(pasta)
             if achada:
@@ -221,7 +236,7 @@ def montar(clipes: list[Path], p: Produto, textos: dict, pasta: Path, nome: str 
         virada = sum(fatias[:primeiro + 1]) - TRANSICAO * (primeiro + 1)
     else:
         virada = intro + (total - intro) * 0.5
-    sobre = ([(_texto_abertura(gancho, pasta), 0.0, intro, 0)] if intro else []) + [(_base(pasta), intro, total, 0), (_cartao_gancho(gancho, pasta), intro + 0.25, virada - 0.1, 0),
+    sobre = ([(_texto_abertura(gancho, pasta), 0.0, intro, 0)] if intro and not capa else []) + [(_base(pasta), intro, total, 0), (_cartao_gancho(gancho, pasta), intro + 0.25, virada - 0.1, 0),
              (_cartao_preco(p, pasta), virada + 0.25, total, 0), (_cartao_cta(pasta), max(total - 3.2, virada + 0.4), total, 0)]
     # legendas animadas da narração (mesmo estilo dos vídeos do robô)
     fim_fala = (video.duracao(audio) + video.ATRASO_VOZ) if audio else total - 1.0
@@ -231,6 +246,9 @@ def montar(clipes: list[Path], p: Produto, textos: dict, pasta: Path, nome: str 
         ditas = [video._limpar(w) for _, _, w in frase]
         for k, (ini, fim, _) in enumerate(frase):
             prox = min(inicios[pos + 1] if pos + 1 < len(inicios) else fim + 0.4, fim + 0.6, total)
+            if capa and ini < intro:                  # a capa já traz a frase escrita: a legenda taparia o preço
+                pos += 1
+                continue
             sobre.append((arte.quadro_legenda(ditas, k, pasta / f"m_leg_{g}_{k}.png"), ini, prox - 0.001, arte.LEGENDA_Y))
             pos += 1
     entrada = n

@@ -613,7 +613,8 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
         status.append(f"• Reels: pulado — o último Reels saiu há menos de {config.INSTAGRAM_INTERVALO_H}h ")
     elif caminho_video and instagram.ativo():
         try:
-            link_post = instagram.publicar_reels(caminho_video, legenda_redes, capa=caminho_arte)
+            capa_reels = video.capa_do_post(produto, textos, fotos, pasta) or caminho_arte
+            link_post = instagram.publicar_reels(caminho_video, legenda_redes, capa=capa_reels)
             status.append(f"• Instagram: Reels publicado ✅ {link_post}")
             reels_ok = True
         except Exception as erro:  # noqa: BLE001
@@ -1183,8 +1184,8 @@ def guardar_mascote(chat_id, mensagem: dict, texto: str) -> None:
                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", str(pronto)])
         supabase.enviar_arquivo(pronto, montagem.ARQUIVO_ANIMACAO, "video/mp4")
     supabase.gravar_config(montagem.CHAVE_ANIMACAO, "1")
-    telegram.enviar_texto(chat_id, f"🤖 Pronto: essa animação (os primeiros {montagem.ABERTURA_ANIMADA:.1f} s) abre todos os "
-                          "vídeos do /montar, com a frase de abertura por cima. /mascote tirar desfaz.")
+    telegram.enviar_texto(chat_id, f"🤖 Pronto: essa animação (os primeiros {montagem.ABERTURA_ANIMADA:.1f} s) aparece na "
+                          "abertura dos vídeos, no canto da capa com o produto. /mascote tirar desfaz.")
 
 
 def montar_clipes(chat_id, texto: str) -> None:
@@ -1225,7 +1226,7 @@ def montar_clipes(chat_id, texto: str) -> None:
             except Exception:  # noqa: BLE001
                 quadro = None
             kit_pronto = roteiro._detalhes(produto.nome, quadro)
-        pronto, com_voz = montagem.montar(arquivos, produto, kit_pronto, pasta)
+        pronto, com_voz = montagem.montar(arquivos, produto, kit_pronto, pasta, fotos=baixar_imagens(produto, pasta))
         resposta = telegram.enviar_video(chat_id, pronto, "🎬 Vídeo montado. Gostou? /montar postar\nQuer trocar os clipes? "
                                          "/clipe limpar e mande de novo.")
     fid = ((resposta or {}).get("video") or {}).get("file_id", "")

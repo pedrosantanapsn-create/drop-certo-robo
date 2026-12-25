@@ -229,6 +229,7 @@ ROTEIROS_HORAS = min(float(_env("ROTEIROS_HORAS", "1") or 1), 1.0)
 
 MASCOTE_ABERTURA = _env_bool("MASCOTE_ABERTURA", True)     # o mascote abre os vídeos montados (/montar)
 MASCOTE_NOS_AUTOMATICOS = _env_bool("MASCOTE_NOS_AUTOMATICOS", True)   # ...e os vídeos automáticos (abertura curta)
+CAPA_PRODUTO = _env_bool("CAPA_PRODUTO", True)             # abertura = capa com o produto grande e o mascote pequeno no canto
 MASCOTE_AUTO_SEGUNDOS = float(_env("MASCOTE_AUTO_SEGUNDOS", "1.5") or 1.5)
 
 # --- Cenas de IA no vídeo (PAGO: precisa de cobrança ativada na conta do Google AI Studio) ---
@@ -276,4 +277,5 @@ MUSICA_FUNDO = _env_bool("MUSICA_FUNDO", True)                 # música da bibl
 VOLUME_MUSICA = float(_env("VOLUME_MUSICA", "0.12") or 0.12)   # 0.12 = bem baixinha por baixo da voz   # cada modelo de vídeo usa uma voz (Santa, Dora, Alex)
 PASTA_MODELOS = RAIZ / "modelos"
 
-AVISO_LEGAL = "#publi · Link de afiliado · Preço sujeito a alteração"
+AVISO_LEGAL = "#publi · Link de afiliado · Preço sujeito a alteração"      # legenda, canal e arte do feed
+AVISO_TELA = "#publi"      # nos vídeos fica só isto: a publicidade tem de ser identificada na própria peça (CDC art. 36)

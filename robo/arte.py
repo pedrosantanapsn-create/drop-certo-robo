@@ -15,6 +15,7 @@ PESOS = {
     "black": "Inter-Black.otf",
 }
 CINZA = "#9AA4B2"
+MASCOTE = Path(__file__).parent / "recursos" / "mascote.jpg"
 
 
 # Onde procurar a fonte Inter: pasta do projeto, Linux (GitHub) e Windows
@@ -91,15 +92,28 @@ def fundo(largura: int, altura: int) -> Image.Image:
     return Image.composite(cor, base, brilho)
 
 
-def cartao_produto(canvas: Image.Image, foto: Path | None, caixa, raio: int = 48) -> None:
+def _aparar_branco(img: Image.Image) -> Image.Image:
+    """Tira só a borda branca em volta do produto (o produto em si não muda)."""
+    diferente = ImageOps.invert(img.convert("L")).point(lambda v: 255 if v > 14 else 0)
+    caixa = diferente.getbbox()
+    if not caixa or min(caixa[2] - caixa[0], caixa[3] - caixa[1]) < 80:
+        return img
+    return img.crop(caixa)
+
+
+def cartao_produto(canvas: Image.Image, foto: Path | None, caixa, raio: int = 48, ocupa: float = 0.86,
+                   aparar: bool = False, base: int = 0) -> None:
+    """Cartão branco com a foto. `aparar` tira a borda branca da foto (produto maior); `base` = faixa livre embaixo."""
     x0, y0, x1, y1 = caixa
     w, h = x1 - x0, y1 - y0
     cartao = Image.new("RGB", (w, h), "white")
     if foto:
         try:
             img = ImageOps.exif_transpose(Image.open(foto)).convert("RGB")
-            img = ImageOps.contain(img, (int(w * 0.86), int(h * 0.86)), Image.LANCZOS)
-            cartao.paste(img, ((w - img.width) // 2, (h - img.height) // 2))
+            if aparar:
+                img = _aparar_branco(img)
+            img = ImageOps.contain(img, (int(w * ocupa), int((h - base) * ocupa)), Image.LANCZOS)
+            cartao.paste(img, ((w - img.width) // 2, (h - base - img.height) // 2))
         except OSError:
             foto = None
     if not foto:
@@ -217,12 +231,106 @@ def arte_feed(p: Produto, t: dict, fotos: list[Path], destino: Path) -> Path:
 VW, VH, VM = 1080, 1920, 72
 
 
+# Capa do vídeo: a grade do perfil corta o 9:16 no centro (3:4, y 240 a 1680). Tudo que importa fica dentro disso.
+MASCOTE_CAPA = (54, 1356, 290)     # x, y e diâmetro do círculo onde o mascote acena
+
 LEGENDA_Y = 1335   # topo da faixa de legendas animadas (altura ~200 px)
 
 
 def _rodape_video(d) -> None:
-    d.text((VW / 2, 1575), config.AVISO_LEGAL, font=fonte("semibold", 28),
+    d.text((VW / 2, 1575), config.AVISO_TELA, font=fonte("semibold", 32),
            fill=CINZA, anchor="mm")
+
+
+def _fundo_capa() -> Image.Image:
+    """Fundo na cor de destaque, mais claro atrás do produto: chama mais atenção na grade que o fundo escuro."""
+    cor = _rgb(config.COR_DESTAQUE)
+    luz = Image.new("L", (VW // 4, VH // 4), 0)
+    ImageDraw.Draw(luz).ellipse((-20, 90, VW // 4 + 20, 390), fill=150)
+    luz = luz.filter(ImageFilter.GaussianBlur(45)).resize((VW, VH))
+    claro = Image.new("RGB", (VW, VH), tuple(int(c + (255 - c) * 0.75) for c in cor))
+    return Image.composite(claro, Image.new("RGB", (VW, VH), cor), luz)
+
+
+def _titulo_capa(d, texto: str, y: int, y_max: int, tamanho: int = 116) -> None:
+    """Frase grande e centralizada; diminui até caber inteira em 3 linhas, sem cortar palavra."""
+    largura = VW - 2 * VM
+    while True:
+        f = fonte("black", tamanho)
+        linhas = quebrar(d, texto, f, largura, 99)
+        alt = int(tamanho * 1.06)
+        cabe = len(linhas) <= 3 and all(d.textlength(li, font=f) <= largura for li in linhas)
+        if (cabe and alt * len(linhas) <= y_max - y) or tamanho <= 56:
+            break
+        tamanho -= 4
+    y += max((y_max - y - alt * len(linhas)) // 2, 0)
+    for linha in linhas[:3]:
+        d.text((VW / 2, y), linha, font=f, fill=config.COR_FUNDO, anchor="ma")
+        y += alt
+
+
+def _mascote_na_capa(img: Image.Image) -> None:
+    """Mascote parado no círculo (no vídeo, a animação dele acenando entra no mesmo lugar)."""
+    if not MASCOTE.exists():
+        return
+    x, y, lado = MASCOTE_CAPA
+    foto = Image.open(MASCOTE).convert("RGB")
+    corte = int(foto.width * 0.94)
+    topo = int(foto.height * 0.24)
+    x0 = (foto.width - corte) // 2
+    foto = foto.crop((x0, topo, x0 + corte, topo + corte)).resize((lado, lado), Image.LANCZOS)
+    img.paste(foto, (x, y), mascara_mascote())
+
+
+def mascara_mascote() -> Image.Image:
+    lado = MASCOTE_CAPA[2]
+    grande = Image.new("L", (lado * 4, lado * 4), 0)
+    ImageDraw.Draw(grande).ellipse((0, 0, lado * 4 - 1, lado * 4 - 1), fill=255)
+    return grande.resize((lado, lado), Image.LANCZOS)
+
+
+def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) -> Path:
+    """Capa do vídeo (também é o 1º quadro): frase, produto grande, preço e o mascote pequeno no canto."""
+    img = _fundo_capa()
+    d = ImageDraw.Draw(img)
+    _titulo_capa(d, (gancho or "Olha esse achado!").upper(), 262, 600)
+    cartao_produto(img, foto, (VM, 620, VW - VM, 1330), raio=60, ocupa=0.92, aparar=True, base=68)
+    if p.desconto:
+        cx, cy, raio = VW - VM - 105, 725, 108
+        d.ellipse((cx - raio, cy - raio, cx + raio, cy + raio), fill=config.COR_FUNDO)
+        d.text((cx, cy - 14), f"-{p.desconto}%", font=fonte("black", 66), fill=config.COR_DESTAQUE, anchor="mm")
+        d.text((cx, cy + 48), "OFF", font=fonte("extrabold", 34), fill=config.COR_DESTAQUE, anchor="mm")
+
+    mx, my, lado = MASCOTE_CAPA
+    x0, x1 = mx + lado + 26, VW - 48                 # coluna da direita: preço e nome
+    if p.preco:
+        txt, tam = formatar_preco(p.preco), 124
+        while d.textlength(txt, font=fonte("black", tam)) > x1 - x0 - 70:
+            tam -= 4
+    else:
+        txt, tam = "Veja o preço no link", 56
+    d.rounded_rectangle((x0, 1262, x1, 1424), 50, fill=config.COR_FUNDO)
+    d.text(((x0 + x1) / 2, 1343), txt, font=fonte("black", tam), fill=config.COR_DESTAQUE, anchor="mm")
+    y = 1442
+    if p.preco and p.desconto:
+        f = fonte("bold", 40)
+        antes = f"de {formatar_preco(p.preco_antigo)}"
+        d.text((x0 + 10, y), antes, font=f, fill=config.COR_FUNDO)
+        meio = y + 25
+        d.line((x0 + 10 + d.textlength("de ", font=f), meio, x0 + 10 + d.textlength(antes, font=f), meio),
+               fill=config.COR_FUNDO, width=4)
+        y += 54
+    texto_bloco(d, (x0 + 10, y), nome, fonte("extrabold", 46), config.COR_FUNDO, x1 - x0 - 20, 2, espaco=1.12)
+
+    d.ellipse((mx - 10, my - 10, mx + lado + 10, my + lado + 10), fill="white")
+    _mascote_na_capa(img)
+    _aviso_capa(d, (x0 + 10 + VW - VM) / 2 if not p.desconto else (x0 + x1) / 2)
+    img.save(destino, quality=93)
+    return destino
+
+
+def _aviso_capa(d, centro: float) -> None:
+    d.text((centro, 1634), config.AVISO_TELA, font=fonte("bold", 32), fill=config.COR_FUNDO, anchor="mm")
 
 
 def cena_gancho(p: Produto, t: dict, foto: Path | None, destino: Path) -> Path:
@@ -369,12 +477,47 @@ def quadro_legenda(palavras: list[str], ativa: int, destino: Path) -> Path:
 # ---------------------------------------------------------------------------
 # Vídeo "Top 5" (ranking por nota/vendas)
 # ---------------------------------------------------------------------------
-def cena_ranking_capa(titulo: str, subtitulo: str, destino: Path) -> Path:
+def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path) -> Path:
+    """Capa do Top 5 com as fotos dos produtos (sem dizer a posição de cada um: isso fica para o vídeo)."""
+    boas = []
+    for foto in fotos:
+        try:
+            with Image.open(foto) as im:
+                im.verify()
+            boas.append(foto)
+        except Exception:  # noqa: BLE001 - sem foto ou arquivo que não é imagem
+            continue
+    if len(boas) < 3:                                 # poucas fotos: a capa só com texto fica melhor
+        return cena_ranking_capa(titulo, destino)
+    img = _fundo_capa()
+    d = ImageDraw.Draw(img)
+    f = fonte("black", 78)
+    selo = f"TOP {len(fotos)}"
+    w = d.textlength(selo, font=f)
+    d.rounded_rectangle(((VW - w) / 2 - 44, 262, (VW + w) / 2 + 44, 374), 56, fill=config.COR_FUNDO)
+    d.text((VW / 2, 318), selo, font=f, fill=config.COR_DESTAQUE, anchor="mm")
+    _titulo_capa(d, titulo.upper(), 392, 690, 92)
+    # 3 em cima e o resto embaixo (3 fotos: uma linha só, maior)
+    linhas = [boas] if len(boas) == 3 else [boas[:2], boas[2:]] if len(boas) == 4 else [boas[:3], boas[3:5]]
+    vao, topo, fim = 22, 712, 1590
+    alt = min((fim - topo - vao * (len(linhas) - 1)) // len(linhas), 520)
+    for i, linha in enumerate(linhas):
+        larg = min((VW - 2 * 48 - vao * (len(linha) - 1)) // len(linha), 470)
+        x = (VW - larg * len(linha) - vao * (len(linha) - 1)) // 2
+        for foto in linha:
+            y = topo + i * (alt + vao)
+            cartao_produto(img, foto, (x, y, x + larg, y + alt), raio=40, ocupa=0.88, aparar=True)
+            x += larg + vao
+    _aviso_capa(d, VW / 2)
+    img.save(destino, quality=93)
+    return destino
+
+
+def cena_ranking_capa(titulo: str, destino: Path) -> Path:
     img = fundo(VW, VH)
     d = ImageDraw.Draw(img)
     pilula(d, (VM, 300), "TOP 5", fonte("black", 64), config.COR_DESTAQUE, config.COR_FUNDO, pad=(40, 18))
-    y = texto_bloco(d, (VM, 440), titulo.upper(), fonte("black", 96), config.COR_TEXTO, VW - 2 * VM, 5, espaco=1.05)
-    texto_bloco(d, (VM, y + 40), subtitulo, fonte("semibold", 46), CINZA, VW - 2 * VM, 3)
+    texto_bloco(d, (VM, 440), titulo.upper(), fonte("black", 96), config.COR_TEXTO, VW - 2 * VM, 5, espaco=1.05)
     d.text((VM, 1180), config.MARCA, font=fonte("black", 52), fill=config.COR_DESTAQUE)
     _rodape_video(d)
     img.save(destino)
