@@ -74,6 +74,7 @@ Telegram (você) ──► Supabase (função telegram-robo, modo instantâneo) 
 | `/custo fone com dongle até 300` | vídeo Top 5 de custo-benefício (ficha técnica + preço + nota, IA grátis) |
 | `/video_top fone bluetooth até 100` · `/cancelar_top` | vídeo "Top 5" na hora · cancela o próximo Top 5 do dia |
 | `/tema mouse sem fio até 120` · `/temas` | põe um tema na fila do Top 5 (usada antes do rodízio fixo) · mostra a fila e as visualizações dos últimos Top 5 |
+| `/quero` · `/quero testar` · `/quero desligar` | teste do "Comente QUERO" no Top 5 do Instagram: quem comenta recebe os links no direct (Zernio). Nasce desligado; o teste dura 7 dias, com um Top 5 por dia com QUERO e o outro sem, e o link no canal e na bio continua nos dois |
 | áudio + `/musica` · `/musicas` · `/tirar_musica N` | biblioteca de músicas de fundo (Pixabay, sem Content ID) |
 | `/cupom CODIGO descrição` + `loja:` `validade:` passos `1.` `2.` `hora: 00:00` | post de cupom com passo a passo, na hora ou agendado · `/cupons` · `/cancelar_cupom CODIGO` |
 | `/regras` | publica e fixa as regras do canal |

@@ -554,19 +554,24 @@ def cena_ranking_item(posicao: int, nome: str, preco: float | None, nota: float 
     return destino
 
 
-def cena_ranking_fim(destino: Path) -> Path:
+def cena_ranking_fim(destino: Path, quero: bool = False) -> Path:
     img = fundo(VW, VH)
     d = ImageDraw.Draw(img)
     d.text((VW / 2, 470), "Qual você levaria?", font=fonte("black", 78), fill=config.COR_TEXTO, anchor="mm")
-    d.text((VW / 2, 570), "comenta o número 👇".replace("👇", ""), font=fonte("semibold", 48),
+    pedido = "e receba os links no direct" if quero else "comenta o número"
+    d.text((VW / 2, 890 if quero else 570), pedido, font=fonte("semibold", 48),
            fill=CINZA, anchor="mm")
     f = fonte("black", 66)
-    txt = "LINKS NO CANAL E NA BIO"
+    txt = "COMENTE QUERO" if quero else "LINKS NO CANAL E NA BIO"
     w = d.textlength(txt, font=f)
     d.rounded_rectangle((VW / 2 - w / 2 - 50, 720, VW / 2 + w / 2 + 50, 850), 65, fill=config.COR_DESTAQUE)
     d.text((VW / 2, 785), txt, font=f, fill=config.COR_FUNDO, anchor="mm")
-    d.text((VW / 2, 960), config.ARROBA, font=fonte("extrabold", 64), fill=config.COR_DESTAQUE, anchor="mm")
-    d.text((VW / 2, 1070), "Siga para o próximo Top 5", font=fonte("semibold", 44),
+    if quero:
+        d.text((VW / 2, 650), "Quer os links?", font=fonte("semibold", 48), fill=config.COR_TEXTO, anchor="mm")
+        d.text((VW / 2, 960), "ou pegue no canal e na bio", font=fonte("semibold", 40), fill=CINZA, anchor="mm")
+    d.text((VW / 2, 1070 if quero else 960), config.ARROBA, font=fonte("extrabold", 64), fill=config.COR_DESTAQUE,
+           anchor="mm")
+    d.text((VW / 2, 1170 if quero else 1070), "Siga para o próximo Top 5", font=fonte("semibold", 44),
            fill=config.COR_TEXTO, anchor="mm")
     _rodape_video(d)
     img.save(destino)

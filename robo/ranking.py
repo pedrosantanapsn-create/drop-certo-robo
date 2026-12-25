@@ -25,7 +25,7 @@ from pathlib import Path
 
 import requests
 
-from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, rastreio, relatorio,
+from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
                shopee, sugestoes, supabase, telegram, tiktok, video)
 from .fila import FUSO
 from .produto import formatar_preco
@@ -204,6 +204,19 @@ def _buscar_itens(categoria: tuple, modo: str) -> tuple[str, list[dict]]:
     return modo, itens
 
 
+def _porque_sem_ml(usar_ml: bool, palavra: str) -> str:
+    """Linha para a prévia quando o Top 5 saiu com a Shopee: diz por que o Mercado Livre não entrou."""
+    if not config.TOP5_MERCADO_LIVRE:
+        return ""
+    if not usar_ml:
+        motivo = ("a API do Mercado Livre não está autorizada" if not mercadolivre.ativo()
+                  else "o ajudante do servidor estava desligado")
+        return f"\n\n🛒 Sem Mercado Livre desta vez: {motivo}."
+    if _ultimo_diag.get("palavra") == palavra:
+        return "\n\n🛒 Sem Mercado Livre desta vez (menos de 3 produtos). " + _texto_diag(palavra, _ultimo_diag)
+    return "\n\n🛒 Sem Mercado Livre desta vez: a busca deu erro."
+
+
 def _buscar_ml_seguro(categoria: tuple) -> list[dict]:
     try:
         return buscar_ml_top(categoria[0], categoria[2])
@@ -287,44 +300,153 @@ def ml_no_top() -> bool:
     return bool(config.TOP5_MERCADO_LIVRE and mercadolivre.ativo() and ajudante.ativo() and ajudante.ligado())
 
 
-def buscar_ml_top(palavra: str, teto: float | None, quantos: int = 5) -> list[dict]:
-    """Mais vendidos da categoria no Mercado Livre que são do tipo pedido, na ordem do ranking da loja."""
-    dominio = (mercadolivre._get("/sites/MLB/domain_discovery/search", q=palavra, limit=1) or [{}])[0]
-    if not dominio.get("category_id"):
-        return []
-    ranking_ml = mercadolivre._get(f"/highlights/MLB/category/{dominio['category_id']}").get("content") or []
+def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[list[dict], dict]:
+    """(itens, diagnóstico). O diagnóstico conta o que a API devolveu e por que cada anúncio saiu, para o
+    robô poder dizer por que um Top 5 não saiu com o Mercado Livre."""
+    diag = {"categoria": "", "ranking": 0, "tipos": {}, "sem_dados": 0, "sem_preco": 0, "preco": 0, "tipo": 0,
+            "repetido": 0, "exemplos": [], "erros": {}, "sem_ranking": []}
+
+    def anotar(onde: str, erro: Exception) -> None:
+        chave = f"{onde}: {type(erro).__name__} {str(erro)[:70]}"
+        diag["erros"][chave] = diag["erros"].get(chave, 0) + 1
+
+    # A loja sugere até 3 categorias para a busca; vale a primeira que tem ranking de mais vendidos
+    dominios = mercadolivre._get("/sites/MLB/domain_discovery/search", q=palavra, limit=3) or []
+    ranking_ml: list = []
+    for dominio in dominios:
+        if not dominio.get("category_id"):
+            continue
+        nome_cat = str(dominio.get("category_name") or dominio["category_id"])
+        try:
+            ranking_ml = mercadolivre._get(f"/highlights/MLB/category/{dominio['category_id']}").get("content") or []
+        except LookupError:
+            ranking_ml = []
+        if ranking_ml:
+            diag["categoria"] = nome_cat
+            break
+        diag["sem_ranking"].append(nome_cat)
+    if not ranking_ml:
+        return [], diag
+    diag["ranking"] = len(ranking_ml)
     escolhidos: list[dict] = []
     for pos in ranking_ml[:ML_OLHAR]:
-        pid = str(pos.get("id") or "")
-        if pos.get("type") != "PRODUCT" or not pid:
+        pid, tipo = str(pos.get("id") or ""), str(pos.get("type") or "?")
+        diag["tipos"][tipo] = diag["tipos"].get(tipo, 0) + 1
+        if tipo not in ("PRODUCT", "ITEM") or not pid:
             continue
+        imagem = None
         try:
-            prod = mercadolivre._get(f"/products/{pid}")
-            vend = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
-        except Exception:  # noqa: BLE001
+            if tipo == "PRODUCT":
+                prod = mercadolivre._get(f"/products/{pid}")
+                nome = str(prod.get("name") or "")
+                link = f"https://www.mercadolivre.com.br/p/{pid}"
+                ganhador = prod.get("buy_box_winner") or {}
+                if not ganhador.get("price"):              # o ML quase não preenche mais o buy_box_winner
+                    try:
+                        ganhador = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
+                    except Exception as erro:  # noqa: BLE001
+                        anotar("vendedores do produto", erro)
+                        ganhador = {}
+                preco = sugestoes._num(ganhador.get("price"), None)
+                if not preco and ganhador.get("item_id"):
+                    preco = sugestoes._num(mercadolivre._preco_venda(str(ganhador["item_id"]))[0], None)
+            else:                                   # anúncio avulso (categoria sem catálogo)
+                item = mercadolivre._get(f"/items/{pid}")
+                nome, preco = str(item.get("title") or ""), sugestoes._num(item.get("price"), None)
+                link = str(item.get("permalink") or "")
+                fotos_item = item.get("pictures") or []
+                imagem = (fotos_item[0].get("secure_url") or fotos_item[0].get("url")) if fotos_item \
+                    else item.get("thumbnail")
+                if item.get("condition") not in (None, "new") or item.get("status") not in (None, "active"):
+                    nome = ""
+        except Exception as erro:  # noqa: BLE001
+            anotar("ficha do produto" if tipo == "PRODUCT" else "anúncio", erro)
+            diag["sem_dados"] += 1
             continue
-        nome, preco = str(prod.get("name") or ""), sugestoes._num(vend.get("price"), None)
-        if not nome or not preco or (teto and preco > teto) or preco < _piso(teto):
+        if len(diag["exemplos"]) < 4 and nome:
+            diag["exemplos"].append(f"{nome[:45]} ({formatar_preco(preco) if preco else 'sem preço na API'})")
+        if not nome or not link:
+            diag["sem_dados"] += 1
             continue
-        if (_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome)) or not _e_do_tipo(nome, palavra):
+        if not preco:
+            diag["sem_preco"] += 1
             continue
-        if _varias_versoes(nome) or any(_parecidos(nome, e["nome"]) for e in escolhidos):
+        if (teto and preco > teto) or preco < _piso(teto):
+            diag["preco"] += 1
+            continue
+        if ((_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome)) or not _e_do_tipo(nome, palavra)
+                or _varias_versoes(nome)):
+            diag["tipo"] += 1
+            continue
+        if any(_parecidos(nome, e["nome"]) for e in escolhidos):
+            diag["repetido"] += 1
             continue
         precos.registrar(f"ml:{pid}", preco)
         posicao = int(pos.get("position") or 0)
-        escolhidos.append({"nome": nome, "preco": preco, "nota": None, "vendas": None, "imagem": None,
-                           "id_ml": pid, "loja": "Mercado Livre", "posicao": posicao,
-                           "link": f"https://www.mercadolivre.com.br/p/{pid}",
+        escolhidos.append({"nome": nome, "preco": preco, "nota": None, "vendas": None, "imagem": imagem,
+                           "id_ml": pid if tipo == "PRODUCT" else None, "chave_ml": pid,
+                           "loja": "Mercado Livre", "posicao": posicao, "link": link,
                            "motivo": f"{posicao}º mais vendido da categoria" if posicao else ""})
         if len(escolhidos) >= quantos + 5:      # folga: a IA ainda pode tirar algum que não é o produto
             break
-    return _conferir_com_ia(palavra, escolhidos)[:quantos]
+    diag["passaram"] = len(escolhidos)
+    itens = _conferir_com_ia(palavra, escolhidos)[:quantos]
+    diag["finais"] = len(itens)
+    return itens, diag
+
+
+def _texto_diag(palavra: str, diag: dict) -> str:
+    tipos = ", ".join(f"{n} {t}" for t, n in diag.get("tipos", {}).items()) or "nada"
+    return (f"Mercado Livre '{palavra}': categoria \"{diag.get('categoria') or 'não achada'}\", "
+            f"{diag.get('ranking', 0)} no ranking (olhei: {tipos}); sem dados {diag.get('sem_dados', 0)}, "
+            f"sem preço na API {diag.get('sem_preco', 0)}, "
+            f"fora do preço {diag.get('preco', 0)}, outro tipo de produto {diag.get('tipo', 0)}, "
+            f"repetidos {diag.get('repetido', 0)}; passaram {diag.get('passaram', 0)}, "
+            f"ficaram {diag.get('finais', 0)}."
+            + (f" Categorias sem ranking: {', '.join(diag['sem_ranking'])}." if diag.get("sem_ranking") else "")
+            + ("".join(f"\n⚠️ {n}× {e}" for e, n in list(diag.get("erros", {}).items())[:4])))
+
+
+def buscar_ml_top(palavra: str, teto: float | None, quantos: int = 5) -> list[dict]:
+    """Mais vendidos da categoria no Mercado Livre que são do tipo pedido, na ordem do ranking da loja."""
+    itens, diag = _ml_candidatos(palavra, teto, quantos)
+    print(_texto_diag(palavra, diag))
+    _ultimo_diag.clear()
+    _ultimo_diag.update(diag, palavra=palavra)
+    return itens
+
+
+_ultimo_diag: dict = {}
+
+
+def diagnostico_ml(texto: str) -> str:
+    """/top_ml mouse sem fio até 120 — mostra o que o Mercado Livre devolve para um tema, sem publicar nada."""
+    m = re.search(r"(?:at[eé]|ate|<=?)\s*r?\$?\s*(\d+)", texto, re.I)
+    teto = float(m.group(1)) if m else None
+    palavra = re.sub(r"(?:at[eé]|ate|<=?)\s*r?\$?\s*\d+", "", texto, flags=re.I).strip().lower()
+    if not palavra:
+        return "Use assim: /top_ml mouse sem fio até 120"
+    linhas = [f"🔎 Teste do Top 5 com Mercado Livre: {palavra}" + (f" até R$ {int(teto)}" if teto else ""), "",
+              f"API do Mercado Livre: {'ligada' if mercadolivre.ativo() else 'DESLIGADA'}",
+              f"Ajudante: {'ligado' if (ajudante.ativo() and ajudante.ligado()) else 'DESLIGADO (sem ele não há meli.la)'}",
+              f"TOP5_MERCADO_LIVRE: {'sim' if config.TOP5_MERCADO_LIVRE else 'não'}", ""]
+    try:
+        itens, diag = _ml_candidatos(palavra, teto)
+    except Exception as erro:  # noqa: BLE001
+        return "\n".join(linhas + [f"❌ A API respondeu com erro: {str(erro)[:300]}"])
+    linhas += [_texto_diag(palavra, diag), ""]
+    if diag.get("exemplos"):
+        linhas += ["Primeiros do ranking da loja:"] + [f"• {e}" for e in diag["exemplos"]] + [""]
+    linhas += [f"{i}. {it['nome'][:60]} — {formatar_preco(it['preco'])} ({it['posicao']}º)"
+               for i, it in enumerate(itens, 1)] or ["Nenhum produto serviu."]
+    linhas += ["", "Precisa de 3 ou mais para o vídeo sair com o Mercado Livre. Nada foi publicado."]
+    return "\n".join(linhas)
 
 
 def _pedir_links_ml(itens: list[dict], marca: str) -> None:
     """Pede ao ajudante o meli.la de cada item (o pedido fica guardado no item, em 'pedido')."""
     for it in itens:
-        it["pedido"] = f"top5:{marca}:{it['id_ml']}"
+        it["pedido"] = f"top5:{marca}:{it.get('chave_ml') or it.get('id_ml')}"
         ajudante.pedir(it["pedido"], it["link"], {"top5": True, "nome": it["nome"][:80]})
 
 
@@ -645,9 +767,11 @@ def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
 
 
 def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], enviar,
-             reservado: bool, modo: str = "avaliados", origem: str = "pedido") -> list[str]:
+             reservado: bool, modo: str = "avaliados", origem: str = "pedido",
+             hora_do_post: int | None = None) -> list[str]:
     """Monta o vídeo e publica. Devolve as linhas de status."""
     status: list[str] = []
+    automacao = ""
     pasta = Path(tempfile.mkdtemp(prefix="top5_"))
     try:
         try:
@@ -669,6 +793,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                 except Exception:  # noqa: BLE001
                     url = None
             if url:
+                item["imagem"] = url            # o cartão do direct (QUERO) usa a mesma foto
                 try:
                     r = requests.get(url, timeout=30)
                     r.raise_for_status()
@@ -700,6 +825,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         caminho, com_voz = video.renderizar(cenas, " ".join(falas), pasta, "top5.mp4")
         status.append("• Vídeo: pronto" + (" com narração" if com_voz else " (sem narração)"))
 
+        # Teste "Comente QUERO": só muda a última cena e a última frase, e só no Reels (o TikTok não manda direct)
+        video_quero = None
+        if instagram.ativo() and quero.e_a_vez(hora_do_post):
+            try:
+                cenas_quero = [*cenas[:-1], (arte.cena_ranking_fim(pasta / "fim_quero.png", quero=True), 1.0)]
+                falas_quero = [*falas[:-1], "Qual você levaria? Comenta QUERO que eu te mando os links no direct!"]
+                video_quero, _ = video.renderizar(cenas_quero, " ".join(falas_quero), pasta, "top5_quero.mp4")
+            except Exception as erro:  # noqa: BLE001
+                status.append(f"• Comente QUERO: vídeo falhou, sai o comum ({str(erro)[:100]})")
+
         linhas_lista = [f"{p}. {curtos[p - 1]} — {formatar_preco(itens[p - 1]['preco'])}"
                         + (f" ({itens[p - 1]['motivo']})" if itens[p - 1].get("motivo") else "")
                         for p in range(1, len(itens) + 1)]
@@ -708,6 +843,11 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
                                    *linhas_lista, "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
                                    "", config.AVISO_LEGAL, hashtags])
+
+        chamada_links = f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}"
+        legenda_quero = legenda_redes.replace(
+            chamada_links, "💬 Comente QUERO e receba os links no direct (olhe também em Solicitações)\n"
+                           f"🛒 Ou pegue no canal do Telegram e na bio · {config.ARROBA}")
 
         # Canal do Telegram: capa + lista com os 5 links rastreados
         if config.CANAL_ID:
@@ -733,7 +873,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         if instagram.ativo() and (reservado or not limite_ig
                                   or relatorio.postados_hoje("instagram") < limite_ig):
             try:
-                status.append(f"• Instagram: Reels publicado ✅ {instagram.publicar_reels(caminho, legenda_redes, capa=capa)}")
+                saiu = ""
+                if video_quero:
+                    try:
+                        saiu, automacao = quero.publicar_reels(video_quero, legenda_quero, capa, itens, curtos)
+                        status.append("• Comente QUERO: ligado neste Reels")
+                    except quero.NaoPublicou as erro:
+                        video_quero = None
+                        status.append(f"• Comente QUERO: não ligou, saiu o vídeo comum ({str(erro)[:140]})")
+                saiu = saiu or instagram.publicar_reels(caminho, legenda_redes, capa=capa)
+                status.append(f"• Instagram: Reels publicado ✅ {saiu}")
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Instagram: erro — {str(erro)[:160]}")
         elif instagram.ativo():
@@ -754,7 +903,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
 
         if config.ADMIN_CHAT_ID:
             try:
-                telegram.enviar_video(config.ADMIN_CHAT_ID, caminho, f"🏆 Top {len(itens)}: {titulo_video}")
+                telegram.enviar_video(config.ADMIN_CHAT_ID, video_quero or caminho, f"🏆 Top {len(itens)}: {titulo_video}")
             except Exception:  # noqa: BLE001
                 pass
         relatorio.registrar_post(f"Top {len(itens)} {titulo_video}", None,
@@ -762,7 +911,10 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         historico = (_ler(CHAVE_HISTORICO, []) + [{"palavra": palavra, "data": _hoje(), "modo": modo,
                                                    "origem": origem, "titulo": titulo_video[:60],
                                                    "ig": _id_zernio(status, "Instagram"),
-                                                   "tt": _id_zernio(status, "TikTok")}])[-80:]
+                                                   "ig_status": next((l[:160] for l in status if l.startswith(
+                                                       ("• Instagram", "• Reels"))), ""),
+                                                   "tt": _id_zernio(status, "TikTok"),
+                                                   **({"quero": automacao} if automacao else {})}])[-80:]
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(historico))
         try:
             from . import alertas
@@ -796,6 +948,10 @@ def se_for_hora(enviar) -> bool:
         medir(enviar)
     except Exception as erro:  # noqa: BLE001
         print(f"::warning::Top 5 medição: {str(erro)[:160]}")
+    try:
+        quero.fechar_se_acabou(enviar)
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Comente QUERO: {str(erro)[:160]}")
     for turno in turnos():
         try:
             fez = _turno_se_for_hora(turno, enviar) or fez
@@ -866,7 +1022,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
         hora_post = agora.replace(hour=hora_do_post, minute=0, second=0, microsecond=0)
         supabase.gravar_config(chave_proximo, str(int(max(hora_post, agora + timedelta(minutes=30)).timestamp())))
         enviar(_previa(categoria, itens, modo, hora_do_post)
-               + ("\n(tema da lista de pesquisa)" if origem != "rodizio" else ""))
+               + ("\n(tema da lista de pesquisa)" if origem != "rodizio" else "")
+               + _porque_sem_ml(usar_ml, categoria[0]))
         return True
     if estado.get("fase") == "previa":
         supabase.gravar_config(chave_estado, json.dumps({**estado, "fase": "postado"}, ensure_ascii=False))
@@ -878,7 +1035,7 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             com_link = _receber_links_ml(estado["ml"])
             if len(com_link) >= 3:
                 publicar(palavra, titulo, teto, com_link, enviar, reservado=True, modo="vendidos",
-                         origem=estado.get("origem", "rodizio"))
+                         origem=estado.get("origem", "rodizio"), hora_do_post=hora_do_post)
                 return True
             if len(estado.get("itens") or []) < 3:
                 enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la e não "
@@ -888,7 +1045,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {len(com_link)} link(s) meli.la. "
                    "Vou publicar a lista de reserva da Shopee.")
         publicar(palavra, titulo, teto, estado["itens"], enviar, reservado=True,
-                 modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"))
+                 modo=estado.get("modo", "avaliados"), origem=estado.get("origem", "rodizio"),
+                 hora_do_post=hora_do_post)
         return True
     marcar_proximo(agora + timedelta(hours=5))
     return False
@@ -922,7 +1080,7 @@ def _metricas(post_id: str) -> dict | None:
     if a.get("views") is None and a.get("impressions") is None:
         return None
     return {"views": int(a.get("views") or a.get("impressions") or 0), "curtidas": int(a.get("likes") or 0),
-            "envios": int(a.get("shares") or 0)}
+            "envios": int(a.get("shares") or 0), "comentarios": int(a.get("comments") or 0)}
 
 
 def medir(enviar=None) -> int:
@@ -959,13 +1117,14 @@ def medir(enviar=None) -> int:
                 continue
             if m:
                 h[f"{rede}_views"], h[f"{rede}_curtidas"], h[f"{rede}_envios"] = m["views"], m["curtidas"], m["envios"]
+                h[f"{rede}_comentarios"] = m["comentarios"]
                 medidos += 1
     if medidos:
         atual = _ler(CHAVE_HISTORICO, [])         # outro Top 5 pode ter entrado enquanto media
         por_chave = {(h.get("palavra"), h.get("data")): h for h in historico}
         supabase.gravar_config(CHAVE_HISTORICO, json.dumps(
             [{**h, **{k: v for k, v in por_chave.get((h.get("palavra"), h.get("data")), {}).items()
-                      if k.endswith(("_views", "_curtidas", "_envios"))}} for h in atual], ensure_ascii=False))
+                      if k.endswith(("_views", "_curtidas", "_envios", "_comentarios"))}} for h in atual], ensure_ascii=False))
     return medidos
 
 
