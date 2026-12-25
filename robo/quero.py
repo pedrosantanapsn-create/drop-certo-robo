@@ -89,7 +89,8 @@ def _cartoes(itens: list[dict], nomes: list[str]) -> list[dict]:
     cartoes = []
     for pos, (item, nome) in enumerate(zip(itens, nomes), 1):
         cartao = {"title": f"{pos}. {nome}"[:80],
-                  "subtitle": f"{formatar_preco(item['preco'])} em {hoje}, pode mudar · #publi, link de afiliado"[:80],
+                  "subtitle": ((f"{formatar_preco(item['preco'])} em {hoje}, pode mudar" if item.get("preco")
+                               else "Preço de hoje no link") + " · #publi, link de afiliado")[:80],
                   "buttons": [{"type": "url", "title": "Ver na loja", "url": str(item["link"])}]}
         if str(item.get("imagem") or "").startswith("http"):
             cartao["imageUrl"] = item["imagem"]

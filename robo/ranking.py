@@ -300,9 +300,13 @@ def ml_no_top() -> bool:
     return bool(config.TOP5_MERCADO_LIVRE and mercadolivre.ativo() and ajudante.ativo() and ajudante.ligado())
 
 
-def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[list[dict], dict]:
+def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5,
+                   sem_preco: bool = False) -> tuple[list[dict], dict]:
     """(itens, diagnóstico). O diagnóstico conta o que a API devolveu e por que cada anúncio saiu, para o
-    robô poder dizer por que um Top 5 não saiu com o Mercado Livre."""
+    robô poder dizer por que um Top 5 não saiu com o Mercado Livre.
+
+    sem_preco=True: a lista sai só com nome, foto e posição no ranking (o ML bloqueia o preço pela API para
+    apps não certificados). Nenhum preço é mostrado e o teto não vale, porque não há como conferi-lo."""
     diag = {"categoria": "", "ranking": 0, "tipos": {}, "sem_dados": 0, "sem_preco": 0, "preco": 0, "tipo": 0,
             "repetido": 0, "exemplos": [], "erros": {}, "sem_ranking": []}
 
@@ -341,7 +345,7 @@ def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[
                 nome = str(prod.get("name") or "")
                 link = f"https://www.mercadolivre.com.br/p/{pid}"
                 ganhador = prod.get("buy_box_winner") or {}
-                if not ganhador.get("price"):              # o ML quase não preenche mais o buy_box_winner
+                if not ganhador.get("price") and not sem_preco:   # o ML quase não preenche mais o buy_box_winner
                     try:
                         ganhador = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
                     except Exception as erro:  # noqa: BLE001
@@ -368,10 +372,12 @@ def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[
         if not nome or not link:
             diag["sem_dados"] += 1
             continue
-        if not preco:
+        if sem_preco:
+            preco = None                     # lista sem preço: nenhum item mostra valor, para ficar tudo igual
+        elif not preco:
             diag["sem_preco"] += 1
             continue
-        if (teto and preco > teto) or preco < _piso(teto):
+        elif (teto and preco > teto) or preco < _piso(teto):
             diag["preco"] += 1
             continue
         if ((_e_tecnologia(palavra) and sugestoes.RE_NAO_PC.search(nome)) or not _e_do_tipo(nome, palavra)
@@ -381,7 +387,8 @@ def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[
         if any(_parecidos(nome, e["nome"]) for e in escolhidos):
             diag["repetido"] += 1
             continue
-        precos.registrar(f"ml:{pid}", preco)
+        if preco:
+            precos.registrar(f"ml:{pid}", preco)
         posicao = int(pos.get("position") or 0)
         escolhidos.append({"nome": nome, "preco": preco, "nota": None, "vendas": None, "imagem": imagem,
                            "id_ml": pid if tipo == "PRODUCT" else None, "chave_ml": pid,
@@ -407,9 +414,22 @@ def _texto_diag(palavra: str, diag: dict) -> str:
             + ("".join(f"\n⚠️ {n}× {e}" for e, n in list(diag.get("erros", {}).items())[:4])))
 
 
+def _ml_com_ou_sem_preco(palavra: str, teto: float | None, quantos: int = 5) -> tuple[list[dict], dict]:
+    """Tenta a lista com preço; se a API não entregar preço de 3 produtos, monta a lista sem preço."""
+    itens, diag = _ml_candidatos(palavra, teto, quantos)
+    if len(itens) < 3 and config.TOP5_ML_SEM_PRECO and diag.get("sem_preco", 0) >= 3:
+        itens, diag2 = _ml_candidatos(palavra, None, quantos, sem_preco=True)
+        diag = {**diag2, "sem_preco": diag.get("sem_preco", 0), "erros": diag.get("erros", {}), "lista_sem_preco": True}
+    return itens, diag
+
+
+def _sem_preco(itens: list[dict]) -> bool:
+    return any(not i.get("preco") for i in itens)
+
+
 def buscar_ml_top(palavra: str, teto: float | None, quantos: int = 5) -> list[dict]:
     """Mais vendidos da categoria no Mercado Livre que são do tipo pedido, na ordem do ranking da loja."""
-    itens, diag = _ml_candidatos(palavra, teto, quantos)
+    itens, diag = _ml_com_ou_sem_preco(palavra, teto, quantos)
     print(_texto_diag(palavra, diag))
     _ultimo_diag.clear()
     _ultimo_diag.update(diag, palavra=palavra)
@@ -431,14 +451,17 @@ def diagnostico_ml(texto: str) -> str:
               f"Ajudante: {'ligado' if (ajudante.ativo() and ajudante.ligado()) else 'DESLIGADO (sem ele não há meli.la)'}",
               f"TOP5_MERCADO_LIVRE: {'sim' if config.TOP5_MERCADO_LIVRE else 'não'}", ""]
     try:
-        itens, diag = _ml_candidatos(palavra, teto)
+        itens, diag = _ml_com_ou_sem_preco(palavra, teto)
     except Exception as erro:  # noqa: BLE001
         return "\n".join(linhas + [f"❌ A API respondeu com erro: {str(erro)[:300]}"])
     linhas += [_texto_diag(palavra, diag), ""]
     if diag.get("exemplos"):
         linhas += ["Primeiros do ranking da loja:"] + [f"• {e}" for e in diag["exemplos"]] + [""]
-    linhas += [f"{i}. {it['nome'][:60]} — {formatar_preco(it['preco'])} ({it['posicao']}º)"
-               for i, it in enumerate(itens, 1)] or ["Nenhum produto serviu."]
+    if diag.get("lista_sem_preco"):
+        linhas += ["O Mercado Livre não liberou o preço: a lista abaixo sairia SEM preço (\"preço de hoje no link\")."
+                   + (" O limite de preço do tema não vale." if teto else ""), ""]
+    linhas += [f"{i}. {it['nome'][:60]}" + (f" — {formatar_preco(it['preco'])}" if it.get("preco") else "")
+               + f" ({it['posicao']}º)" for i, it in enumerate(itens, 1)] or ["Nenhum produto serviu."]
     linhas += ["", "Precisa de 3 ou mais para o vídeo sair com o Mercado Livre. Nada foi publicado."]
     return "\n".join(linhas)
 
@@ -803,6 +826,9 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                     foto = None
             fotos.append(foto)
 
+        sem_preco = _sem_preco(itens)
+        if sem_preco:
+            teto = None                      # sem preço conferido, o vídeo não promete "até R$ X"
         titulo_video = _titulo(titulo, teto, modo)
         criterio = CRITERIOS.get(modo, CRITERIOS["avaliados"])
         montar_capa = arte.capa_ranking if config.CAPA_PRODUTO else (lambda t, _, d: arte.cena_ranking_capa(t, d))
@@ -813,15 +839,19 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
             item, nome = itens[pos - 1], curtos[pos - 1]
             cenas.append((arte.cena_ranking_item(pos, nome, item["preco"], item.get("nota"), item.get("vendas"),
                                                  item["loja"], fotos[pos - 1], pasta / f"item{pos}.png",
-                                                 motivo=item.get("motivo", "")), 1.15 if item.get("motivo") else 1.0))
-            fala = f"Número {pos}: {nome}, por {_preco_falado(item['preco'])}"
+                                                 motivo=" · ".join(x for x in (item.get("motivo", ""),
+                                                                           "preço de hoje no link" if sem_preco else "") if x)),
+                          1.15 if item.get("motivo") else 1.0))
+            fala = f"Número {pos}: {nome}" + ("" if sem_preco else f", por {_preco_falado(item['preco'])}")
             if item.get("motivo"):
                 fala += f". {item['motivo']}"
             elif item.get("nota") and pos == 1:     # nota falada só no 1º (vídeo mais curto)
                 fala += f", nota {str(round(item['nota'], 1)).replace('.', ',')}"
             falas.append(fala + ".")
         cenas.append((arte.cena_ranking_fim(pasta / "fim.png"), 0.8))
-        falas.append("Qual você levaria? Links no canal e na bio. Segue o perfil pra ver o próximo Top 5!")
+        falas.append(("Qual você levaria? O preço de hoje está nos links, no canal e na bio. "
+                      if sem_preco else "Qual você levaria? Links no canal e na bio. ")
+                     + "Segue o perfil pra ver o próximo Top 5!")
         caminho, com_voz = video.renderizar(cenas, " ".join(falas), pasta, "top5.mp4")
         status.append("• Vídeo: pronto" + (" com narração" if com_voz else " (sem narração)"))
 
@@ -835,13 +865,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Comente QUERO: vídeo falhou, sai o comum ({str(erro)[:100]})")
 
-        linhas_lista = [f"{p}. {curtos[p - 1]} — {formatar_preco(itens[p - 1]['preco'])}"
+        linhas_lista = [f"{p}. {curtos[p - 1]}"
+                        + ("" if sem_preco else f" — {formatar_preco(itens[p - 1]['preco'])}")
                         + (f" ({itens[p - 1]['motivo']})" if itens[p - 1].get("motivo") else "")
                         for p in range(1, len(itens) + 1)]
         hashtags = ("#top5 #achadinhos #tecnologia #custobeneficio #oferta" if _e_tecnologia(palavra)
                     else "#top5 #achadinhos #casa #custobeneficio #oferta")
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
-                                   *linhas_lista, "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
+                                   *linhas_lista, *(["", "💰 Preço de hoje: veja no link de cada produto."]
+                                                    if sem_preco else []),
+                                   "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
                                    "", config.AVISO_LEGAL, hashtags])
 
         chamada_links = f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}"
@@ -860,9 +893,11 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                     if it.get("motivo"):
                         extra += f"\n   <i>{escape(it['motivo'])}</i>"
                     url = rastreio.link(str(it["link"]), None, curtos[p - 1])
-                    partes.append(f"{p}. {escape(curtos[p - 1])} — {formatar_preco(it['preco'])}{extra}  "
+                    valor = "" if sem_preco else f" — {formatar_preco(it['preco'])}"
+                    partes.append(f"{p}. {escape(curtos[p - 1])}{valor}{extra}  "
                                   f"<a href=\"{escape(url)}\">ver ➜</a>")
-                partes += ["", "Preços vistos agora — podem mudar.", escape(config.AVISO_LEGAL)]
+                partes += ["", "Preço de hoje: toque em \"ver\" em cada produto." if sem_preco
+                           else "Preços vistos agora — podem mudar.", escape(config.AVISO_LEGAL)]
                 telegram.enviar_foto(config.CANAL_ID, capa, "\n".join(partes), html=True)
                 status.append(f"• Canal {config.CANAL_ID}: publicado ✅")
             except Exception as erro:  # noqa: BLE001
@@ -929,10 +964,14 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
 
 def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados", hora_post: int = HORA_POST) -> str:
     palavra, titulo, teto = categoria
-    linhas = [f"🏆 Prévia do Top 5 de hoje (sai às {hora_post}h):", _titulo(titulo, teto, modo), ""]
+    sem_preco = _sem_preco(itens)
+    linhas = [f"🏆 Prévia do Top 5 de hoje (sai às {hora_post}h):", _titulo(titulo, None if sem_preco else teto, modo), ""]
+    if sem_preco:
+        linhas += ["(sem preço no vídeo: o Mercado Livre não libera o preço pela API)", ""]
     for p, it in enumerate(itens, 1):
         extra = f" · ★ {it['nota']:.1f}".replace(".", ",") if it.get("nota") else f" · {it['loja']}"
-        linhas.append(f"{p}. {it['nome'][:60]} — {formatar_preco(it['preco'])}{extra}")
+        valor = f" — {formatar_preco(it['preco'])}" if it.get("preco") else ""
+        linhas.append(f"{p}. {it['nome'][:60]}{valor}{extra}")
         if it.get("motivo"):
             linhas.append(f"   ↳ {it['motivo']}")
     linhas += ["", "Não gostou? Mande /cancelar_top (o horário volta para os posts comuns)."]
