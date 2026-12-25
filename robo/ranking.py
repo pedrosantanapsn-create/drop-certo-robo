@@ -303,13 +303,30 @@ def ml_no_top() -> bool:
 def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[list[dict], dict]:
     """(itens, diagnóstico). O diagnóstico conta o que a API devolveu e por que cada anúncio saiu, para o
     robô poder dizer por que um Top 5 não saiu com o Mercado Livre."""
-    diag = {"categoria": "", "ranking": 0, "tipos": {}, "sem_dados": 0, "preco": 0, "tipo": 0, "repetido": 0,
-            "exemplos": []}
-    dominio = (mercadolivre._get("/sites/MLB/domain_discovery/search", q=palavra, limit=1) or [{}])[0]
-    diag["categoria"] = str(dominio.get("category_name") or dominio.get("category_id") or "")
-    if not dominio.get("category_id"):
+    diag = {"categoria": "", "ranking": 0, "tipos": {}, "sem_dados": 0, "sem_preco": 0, "preco": 0, "tipo": 0,
+            "repetido": 0, "exemplos": [], "erros": {}, "sem_ranking": []}
+
+    def anotar(onde: str, erro: Exception) -> None:
+        chave = f"{onde}: {type(erro).__name__} {str(erro)[:70]}"
+        diag["erros"][chave] = diag["erros"].get(chave, 0) + 1
+
+    # A loja sugere até 3 categorias para a busca; vale a primeira que tem ranking de mais vendidos
+    dominios = mercadolivre._get("/sites/MLB/domain_discovery/search", q=palavra, limit=3) or []
+    ranking_ml: list = []
+    for dominio in dominios:
+        if not dominio.get("category_id"):
+            continue
+        nome_cat = str(dominio.get("category_name") or dominio["category_id"])
+        try:
+            ranking_ml = mercadolivre._get(f"/highlights/MLB/category/{dominio['category_id']}").get("content") or []
+        except LookupError:
+            ranking_ml = []
+        if ranking_ml:
+            diag["categoria"] = nome_cat
+            break
+        diag["sem_ranking"].append(nome_cat)
+    if not ranking_ml:
         return [], diag
-    ranking_ml = mercadolivre._get(f"/highlights/MLB/category/{dominio['category_id']}").get("content") or []
     diag["ranking"] = len(ranking_ml)
     escolhidos: list[dict] = []
     for pos in ranking_ml[:ML_OLHAR]:
@@ -321,9 +338,18 @@ def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[
         try:
             if tipo == "PRODUCT":
                 prod = mercadolivre._get(f"/products/{pid}")
-                vend = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
-                nome, preco = str(prod.get("name") or ""), sugestoes._num(vend.get("price"), None)
+                nome = str(prod.get("name") or "")
                 link = f"https://www.mercadolivre.com.br/p/{pid}"
+                ganhador = prod.get("buy_box_winner") or {}
+                if not ganhador.get("price"):              # o ML quase não preenche mais o buy_box_winner
+                    try:
+                        ganhador = (mercadolivre._get(f"/products/{pid}/items").get("results") or [{}])[0]
+                    except Exception as erro:  # noqa: BLE001
+                        anotar("vendedores do produto", erro)
+                        ganhador = {}
+                preco = sugestoes._num(ganhador.get("price"), None)
+                if not preco and ganhador.get("item_id"):
+                    preco = sugestoes._num(mercadolivre._preco_venda(str(ganhador["item_id"]))[0], None)
             else:                                   # anúncio avulso (categoria sem catálogo)
                 item = mercadolivre._get(f"/items/{pid}")
                 nome, preco = str(item.get("title") or ""), sugestoes._num(item.get("price"), None)
@@ -333,14 +359,18 @@ def _ml_candidatos(palavra: str, teto: float | None, quantos: int = 5) -> tuple[
                     else item.get("thumbnail")
                 if item.get("condition") not in (None, "new") or item.get("status") not in (None, "active"):
                     nome = ""
-        except Exception:  # noqa: BLE001
+        except Exception as erro:  # noqa: BLE001
+            anotar("ficha do produto" if tipo == "PRODUCT" else "anúncio", erro)
             diag["sem_dados"] += 1
             continue
-        if not nome or not preco or not link:
+        if len(diag["exemplos"]) < 4 and nome:
+            diag["exemplos"].append(f"{nome[:45]} ({formatar_preco(preco) if preco else 'sem preço na API'})")
+        if not nome or not link:
             diag["sem_dados"] += 1
             continue
-        if len(diag["exemplos"]) < 4:
-            diag["exemplos"].append(f"{nome[:45]} ({formatar_preco(preco)})")
+        if not preco:
+            diag["sem_preco"] += 1
+            continue
         if (teto and preco > teto) or preco < _piso(teto):
             diag["preco"] += 1
             continue
@@ -369,9 +399,12 @@ def _texto_diag(palavra: str, diag: dict) -> str:
     tipos = ", ".join(f"{n} {t}" for t, n in diag.get("tipos", {}).items()) or "nada"
     return (f"Mercado Livre '{palavra}': categoria \"{diag.get('categoria') or 'não achada'}\", "
             f"{diag.get('ranking', 0)} no ranking (olhei: {tipos}); sem dados {diag.get('sem_dados', 0)}, "
+            f"sem preço na API {diag.get('sem_preco', 0)}, "
             f"fora do preço {diag.get('preco', 0)}, outro tipo de produto {diag.get('tipo', 0)}, "
             f"repetidos {diag.get('repetido', 0)}; passaram {diag.get('passaram', 0)}, "
-            f"ficaram {diag.get('finais', 0)}.")
+            f"ficaram {diag.get('finais', 0)}."
+            + (f" Categorias sem ranking: {', '.join(diag['sem_ranking'])}." if diag.get("sem_ranking") else "")
+            + ("".join(f"\n⚠️ {n}× {e}" for e, n in list(diag.get("erros", {}).items())[:4])))
 
 
 def buscar_ml_top(palavra: str, teto: float | None, quantos: int = 5) -> list[dict]:
