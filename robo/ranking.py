@@ -467,6 +467,12 @@ RE_KIT = re.compile(r"\bkit\b|\bcombo\b|\bconjunto\b|\+|\bteclado e mouse\b|\bmo
                     r"\bcom mouse\b|\b\d+ ?(?:unidades|pe[cç]as|un)\b|\bpack\b", re.I)
 
 
+def _tipo(palavra: str) -> str:
+    """Tipo do produto do tema: a primeira palavra ('teclado sem fio' → 'teclado'). Para um modelo já escolhido
+    pelo nome, exigir o tema inteiro no anúncio barraria 'Teclado Bluetooth Logitech K380s' (não diz 'sem fio')."""
+    return (palavra.split() or [""])[0]
+
+
 def _mesmo_modelo(pedido: set[str], modelo: str, nome: str) -> bool:
     """O anúncio é o MESMO produto do modelo pedido? Tem todas as palavras do modelo e não é kit/combo com
     outro item (a não ser que o modelo pedido já seja um kit). Sem isso o vídeo mostraria o kit teclado + mouse
@@ -519,7 +525,7 @@ def buscar_ml_escolhidos(tema: dict, quantos: int = 5) -> list[dict]:
             continue
         x = {**x, "ml": codigo}
         nome = str(prod.get("name") or "")
-        if not nome or prod.get("status", "active") != "active" or not _e_do_tipo(nome, tema["palavra"]):
+        if not nome or prod.get("status", "active") != "active" or not _e_do_tipo(nome, _tipo(tema["palavra"])):
             print(f"Top 5 escolhidos: {x['ml']} ficou de fora ({nome[:50] or 'sem nome'})")
             continue
         if any(_parecidos(nome, e["nome"]) for e in itens):
@@ -564,7 +570,7 @@ def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
         if not fichas:
             continue
         ofertas: list[dict] = []
-        do_feed = [a for a in feed if _mesmo_modelo(fichas, it["modelo"], a["nome"]) and _e_do_tipo(a["nome"], palavra)]
+        do_feed = [a for a in feed if _mesmo_modelo(fichas, it["modelo"], a["nome"]) and _e_do_tipo(a["nome"], _tipo(palavra))]
         if do_feed:
             a = min(do_feed, key=lambda a: a["preco"])
             try:
@@ -578,7 +584,7 @@ def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
                 bons = []
                 for n in shopee.buscar(it["modelo"], shopee.ORDEM_MAIS_VENDIDOS, 20):
                     nome, preco = str(n.get("productName") or ""), sugestoes._num(n.get("priceMin"), None)
-                    if (preco and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, palavra)
+                    if (preco and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, _tipo(palavra))
                             and sugestoes._num(n.get("ratingStar")) >= 4.5 and int(sugestoes._num(n.get("sales"))) >= 50):
                         bons.append((int(sugestoes._num(n.get("sales"))), preco, n))
                 # muito abaixo da outra loja costuma ser peça, outra versão ou anúncio enganoso: fica de fora
@@ -630,7 +636,7 @@ def _oferta_amazon(it: dict, fichas: set[str], palavra: str, piso: float) -> dic
         for a in (l.get("dados") or {}).get("resultado") or []:
             nome, preco, asin = str(a.get("nome") or ""), sugestoes._num(a.get("preco"), None), str(a.get("id") or "")
             if (preco and preco >= piso and re.fullmatch(r"[A-Z0-9]{10}", asin)
-                    and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, palavra)):
+                    and _mesmo_modelo(fichas, it["modelo"], nome) and _e_do_tipo(nome, _tipo(palavra))):
                 achados.append((preco, asin))
         try:
             ajudante._mudar(l["id"], {"status": "importado"})
