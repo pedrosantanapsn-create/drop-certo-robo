@@ -25,7 +25,7 @@ from pathlib import Path
 
 import requests
 
-from . import (ajudante, arte, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
+from . import (ajudante, arte, awin, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
                shopee, sugestoes, supabase, telegram, tiktok, video)
 from .fila import FUSO
 from .produto import formatar_preco
@@ -516,10 +516,80 @@ def buscar_ml_escolhidos(tema: dict, quantos: int = 5) -> list[dict]:
         itens.append({"nome": nome, "preco": None, "nota": None, "vendas": None,
                       "imagem": fotos[0].get("url") if fotos else None, "id_ml": x["ml"], "chave_ml": x["ml"],
                       "loja": "Mercado Livre", "posicao": 0, "link": f"https://www.mercadolivre.com.br/p/{x['ml']}",
-                      "motivo": x["motivo"], "fonte": x["fonte"]})
+                      "motivo": x["motivo"], "fonte": x["fonte"], **({"modelo": x["nome"]} if x.get("nome") else {})})
         if len(itens) >= quantos:
             break
     return itens if len(itens) >= 3 else []
+
+
+# ---------------------------------------------------------------------------
+# Outras lojas: o MESMO modelo na Shopee e nas lojas da Awin (KaBuM…), onde o preço chega por caminho oficial
+# ---------------------------------------------------------------------------
+def _modelo_comparavel(modelo: str) -> set[str] | None:
+    """Palavras do modelo, se ele identifica UM produto: pelo menos duas palavras e uma com número (o código do
+    modelo, ex.: 'logitech k380s'). 'teclado dobrável' não serve: bateria em vários produtos diferentes."""
+    fichas = _fichas(modelo or "")
+    return fichas if len(fichas) >= 2 and any(re.search(r"\d", f) for f in fichas) else None
+
+
+def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
+    """Põe em cada item 'ofertas': [{loja, preco, link}] do mesmo modelo em outras lojas, da mais barata para a
+    mais cara. Só entra anúncio cujo nome tem todas as palavras do modelo e é do tipo do tema. Na Shopee, só
+    vendedor com nota 4,5+ e 50+ vendas. Qualquer falha deixa o item sem ofertas (o vídeo sai igual)."""
+    if not config.TOP5_OUTRAS_LOJAS:
+        return itens
+    comparaveis = [(it, _modelo_comparavel(it.get("modelo", ""))) for it in itens]
+    if not any(f for _, f in comparaveis):
+        return itens
+    feed: list[dict] = []
+    if awin.feed_ativo():
+        try:                                   # uma leitura só do feed, pelo tipo do produto (ex.: "teclado")
+            feed = awin.buscar_produtos((palavra.split() or [""])[0], limite=400)
+        except Exception as erro:  # noqa: BLE001
+            print(f"::warning::Top 5 outras lojas (Awin): {str(erro)[:120]}")
+    for it, fichas in comparaveis:
+        it.pop("ofertas", None)
+        if not fichas:
+            continue
+        ofertas: list[dict] = []
+        do_feed = [a for a in feed if fichas <= _fichas(a["nome"]) and _e_do_tipo(a["nome"], palavra)]
+        if do_feed:
+            a = min(do_feed, key=lambda a: a["preco"])
+            try:
+                link = a["link"] if awin.e_link_awin(a["link"]) else awin.converter(a["link"])[1]
+            except Exception:  # noqa: BLE001
+                link = ""
+            if link:
+                ofertas.append({"loja": str(a["loja"])[:20], "preco": float(a["preco"]), "link": link})
+        if shopee.ativo():
+            try:
+                bons = []
+                for n in shopee.buscar(it["modelo"], shopee.ORDEM_MAIS_VENDIDOS, 20):
+                    nome, preco = str(n.get("productName") or ""), sugestoes._num(n.get("priceMin"), None)
+                    if (preco and fichas <= _fichas(nome) and _e_do_tipo(nome, palavra)
+                            and sugestoes._num(n.get("ratingStar")) >= 4.5 and int(sugestoes._num(n.get("sales"))) >= 50):
+                        bons.append((int(sugestoes._num(n.get("sales"))), preco, n))
+                # muito abaixo da outra loja costuma ser peça, outra versão ou anúncio enganoso: fica de fora
+                piso = min((o["preco"] for o in ofertas), default=0) * 0.5
+                bons = [b for b in bons if b[1] >= piso]
+                if bons:
+                    _, preco, n = max(bons, key=lambda b: b[0])        # o anúncio mais vendido, não o mais barato
+                    link = shopee.link_afiliado(str(n.get("productLink") or n.get("offerLink")), "dropcerto_top5")
+                    ofertas.append({"loja": "Shopee", "preco": float(preco), "link": link})
+            except Exception as erro:  # noqa: BLE001
+                print(f"::warning::Top 5 outras lojas (Shopee): {str(erro)[:120]}")
+        if ofertas:
+            it["ofertas"] = sorted(ofertas, key=lambda o: o["preco"])
+    return itens
+
+
+def _menor(item: dict) -> dict | None:
+    return (item.get("ofertas") or [None])[0]
+
+
+def _lojas_vistas(itens: list[dict]) -> str:
+    lojas = sorted({o["loja"] for it in itens for o in it.get("ofertas") or []})
+    return " e ".join([", ".join(lojas[:-1]), lojas[-1]] if len(lojas) > 1 else lojas)
 
 
 def _sem_preco(itens: list[dict]) -> bool:
@@ -943,12 +1013,16 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
             item, nome = itens[pos - 1], curtos[pos - 1]
             cenas.append((arte.cena_ranking_item(pos, nome, item["preco"], item.get("nota"), item.get("vendas"),
                                                  item["loja"], fotos[pos - 1], pasta / f"item{pos}.png",
-                                                 motivo=" · ".join(x for x in (item.get("motivo", ""),
-                                                                           "preço de hoje no link" if sem_preco else "") if x)),
+                                                 motivo=" · ".join(x for x in (
+                                                     item.get("motivo", ""),
+                                                     f"{formatar_preco(_menor(item)['preco'])} na {_menor(item)['loja']} hoje"
+                                                     if _menor(item) else "preço de hoje no link" if sem_preco else "") if x)),
                           1.15 if item.get("motivo") else 1.0))
             fala = f"Número {pos}: {nome}" + ("" if sem_preco else f", por {_preco_falado(item['preco'])}")
             if item.get("motivo"):
                 fala += f". {item['motivo']}"
+            if _menor(item):
+                fala += f". Hoje por {_preco_falado(_menor(item)['preco'])} na {_menor(item)['loja'].rstrip('!')}"
             elif item.get("nota") and pos == 1:     # nota falada só no 1º (vídeo mais curto)
                 fala += f", nota {str(round(item['nota'], 1)).replace('.', ',')}"
             falas.append(fala + ".")
@@ -972,12 +1046,17 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         linhas_lista = [f"{p}. {curtos[p - 1]}"
                         + ("" if sem_preco else f" — {formatar_preco(itens[p - 1]['preco'])}")
                         + (f" ({itens[p - 1]['motivo']})" if itens[p - 1].get("motivo") else "")
+                        + (f" · {formatar_preco(_menor(itens[p - 1])['preco'])} na {_menor(itens[p - 1])['loja']}"
+                           if _menor(itens[p - 1]) else "")
                         for p in range(1, len(itens) + 1)]
+        vistas = _lojas_vistas(itens)
+        nota_precos = (f"💰 Preços vistos hoje às {datetime.now(FUSO):%Hh%M} só em: {vistas}. É o menor que vimos nessas "
+                       "lojas, e pode mudar. No Mercado Livre, o preço está no link." if vistas
+                       else "💰 Preço de hoje: veja no link de cada produto.")
         hashtags = ("#top5 #achadinhos #tecnologia #custobeneficio #oferta" if _e_tecnologia(palavra)
                     else "#top5 #achadinhos #casa #custobeneficio #oferta")
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
-                                   *linhas_lista, *(["", "💰 Preço de hoje: veja no link de cada produto."]
-                                                    if sem_preco else []),
+                                   *linhas_lista, *(["", nota_precos] if sem_preco else []),
                                    "", f"🛒 Links no canal do Telegram e na bio · {config.ARROBA}", "👉 Siga o perfil para não perder o próximo Top 5!",
                                    "", config.AVISO_LEGAL, hashtags])
 
@@ -998,9 +1077,13 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                         extra += f"\n   <i>{escape(it['motivo'])}</i>"
                     url = rastreio.link(str(it["link"]), None, curtos[p - 1])
                     valor = "" if sem_preco else f" — {formatar_preco(it['preco'])}"
+                    rotulo = "Mercado Livre ➜" if it.get("ofertas") else "ver ➜"
                     partes.append(f"{p}. {escape(curtos[p - 1])}{valor}{extra}  "
-                                  f"<a href=\"{escape(url)}\">ver ➜</a>")
-                partes += ["", "Preço de hoje: toque em \"ver\" em cada produto." if sem_preco
+                                  f"<a href=\"{escape(url)}\">{rotulo}</a>"
+                                  + "".join(f" · <a href=\"{escape(rastreio.link(str(o['link']), None, curtos[p - 1]))}\">"
+                                            f"{escape(o['loja'])} {formatar_preco(o['preco'])} ➜</a>"
+                                            for o in it.get("ofertas") or []))
+                partes += ["", escape(nota_precos) if sem_preco
                            else "Preços vistos agora — podem mudar.", escape(config.AVISO_LEGAL)]
                 telegram.enviar_foto(config.CANAL_ID, capa, "\n".join(partes), html=True)
                 status.append(f"• Canal {config.CANAL_ID}: publicado ✅")
@@ -1078,6 +1161,9 @@ def _previa(categoria: tuple, itens: list[dict], modo: str = "avaliados", hora_p
         linhas.append(f"{p}. {it['nome'][:60]}{valor}{extra}")
         if it.get("motivo"):
             linhas.append(f"   ↳ {it['motivo']}" + (f" (fonte: {it['fonte']})" if it.get("fonte") else ""))
+        if it.get("ofertas"):
+            linhas.append("   💰 " + " · ".join(f"{o['loja']} {formatar_preco(o['preco'])}" for o in it["ofertas"])
+                          + " (confiro de novo na hora do vídeo)")
     if modo == "selecao":
         linhas += ["", "Esses produtos e motivos vieram da pesquisa semanal. Confira antes: se algum motivo "
                        "estiver errado, cancele."]
@@ -1142,6 +1228,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
                 except Exception as erro:  # noqa: BLE001
                     print(f"::warning::Top 5 escolhidos: {str(erro)[:150]}")
                 modo_ml = "selecao" if itens_ml else "vendidos"
+                if itens_ml:
+                    juntar_ofertas(itens_ml, categoria[0])
             if not itens_ml:
                 itens_ml = _buscar_ml_seguro(categoria) if usar_ml else []
             modo, itens = _buscar_itens(categoria, modo_da_vez)
@@ -1188,6 +1276,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
         if estado.get("ml"):
             com_link = _receber_links_ml(estado["ml"])
             if len(com_link) >= 3:
+                if estado.get("modo_ml") == "selecao":
+                    juntar_ofertas(com_link, palavra)          # preço das outras lojas visto na hora do vídeo
                 publicar(palavra, titulo, teto, com_link, enviar, reservado=True,
                          modo=estado.get("modo_ml", "vendidos"),
                          origem=estado.get("origem", "rodizio"), hora_do_post=hora_do_post)

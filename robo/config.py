@@ -139,6 +139,7 @@ VIDEO_TOP = _env_bool("VIDEO_TOP", True)
 TOP_POR_DIA = min(max(int(_env("TOP_POR_DIA", "2") or 2), 1), 2)   # 1 = só o das 20h (como era até 22/12/2026)
 TOP5_MERCADO_LIVRE = _env_bool("TOP5_MERCADO_LIVRE", True)   # Top 5 com os mais vendidos do ML (meli.la pelo ajudante); Shopee de reserva
 TOP5_ML_SEM_PRECO = _env_bool("TOP5_ML_SEM_PRECO", True)     # o ML não libera o preço pela API: o Top 5 sai sem preço ("preço de hoje no link")
+TOP5_OUTRAS_LOJAS = _env_bool("TOP5_OUTRAS_LOJAS", True)     # Top 5 de seleção: mostra o menor preço visto do mesmo modelo na Shopee e nas lojas da Awin
 
 # --- Top do dia no canal (21h) ---
 TOP_DO_DIA = _env_bool("TOP_DO_DIA", True)
