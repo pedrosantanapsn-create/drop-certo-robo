@@ -16,6 +16,7 @@ import requests
 from . import config, supabase
 
 API = "https://zernio.com/api/v1"
+CAPA_MS = 100      # quadro usado como capa (sem isso é 1 s): os vídeos do robô já começam na capa
 
 
 def ativo() -> bool:
@@ -58,6 +59,7 @@ def publicar(video: Path, legenda: str) -> str:
         "mediaItems": [{"type": "video", "url": supabase.url_publica(video, "video/mp4")}],
         "platforms": [{"platform": "tiktok", "accountId": alvo["_id"]}],
         "tiktokSettings": {
+            "video_cover_timestamp_ms": CAPA_MS,
             "privacy_level": "PUBLIC_TO_EVERYONE",
             "allow_comment": True,
             "allow_duet": True,

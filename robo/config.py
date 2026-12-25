@@ -229,6 +229,7 @@ ROTEIROS_HORAS = min(float(_env("ROTEIROS_HORAS", "1") or 1), 1.0)
 
 MASCOTE_ABERTURA = _env_bool("MASCOTE_ABERTURA", True)     # o mascote abre os vídeos montados (/montar)
 MASCOTE_NOS_AUTOMATICOS = _env_bool("MASCOTE_NOS_AUTOMATICOS", True)   # ...e os vídeos automáticos (abertura curta)
+CAPA_PRODUTO = _env_bool("CAPA_PRODUTO", True)             # abertura = capa com o produto grande e o mascote pequeno no canto
 MASCOTE_AUTO_SEGUNDOS = float(_env("MASCOTE_AUTO_SEGUNDOS", "1.5") or 1.5)
 
 # --- Cenas de IA no vídeo (PAGO: precisa de cobrança ativada na conta do Google AI Studio) ---

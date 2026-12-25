@@ -680,7 +680,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
 
         titulo_video = _titulo(titulo, teto, modo)
         criterio = CRITERIOS.get(modo, CRITERIOS["avaliados"])
-        capa = arte.cena_ranking_capa(titulo_video, f"Ranking {criterio}", pasta / "capa.png")
+        montar_capa = arte.capa_ranking if config.CAPA_PRODUTO else (lambda t, s, _, d: arte.cena_ranking_capa(t, s, d))
+        capa = montar_capa(titulo_video, f"Ranking {criterio}", fotos, pasta / "capa.jpg")
         cenas = [(capa, 1.3)]
         falas = [_abertura(len(itens), titulo, teto, modo)]
         for pos in range(len(itens), 0, -1):

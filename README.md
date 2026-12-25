@@ -145,6 +145,7 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `ML_MATT_WORD` / `ML_MATT_TOOL` | seus códigos | link de afiliada do ML |
 | `VOZ_KOKORO` / `VELOCIDADE_VOZ` / `VARIAR_VOZ` | pm_santa / 1.1 / true | narração (com VARIAR_VOZ cada modelo usa uma voz: Santa, Dora, Alex) |
 | `VIDEO_TOP` | true | vídeos Top 5 diários |
+| `CAPA_PRODUTO` | true | o vídeo começa numa capa com o produto grande, o preço e o mascote pequeno no canto (`false` volta à abertura só com o mascote) |
 | `TOP_POR_DIA` | 2 | quantos Top 5 por dia: 2 (12h e 20h) ou 1 (só 20h) |
 | `TOP5_MERCADO_LIVRE` | true | Top 5 com os mais vendidos do Mercado Livre quando o ajudante está ligado (ele gera os meli.la); a Shopee fica de reserva |
 | `MUSICA_FUNDO` / `VOLUME_MUSICA` | true / 0.12 | música da biblioteca por baixo da narração |

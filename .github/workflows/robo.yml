@@ -87,6 +87,7 @@ jobs:
       VOZ_KOKORO: ${{ vars.VOZ_KOKORO }}
       VELOCIDADE_VOZ: ${{ vars.VELOCIDADE_VOZ }}
       ARROBA: ${{ vars.ARROBA }}
+      CAPA_PRODUTO: ${{ vars.CAPA_PRODUTO }}
       MARCA: ${{ vars.MARCA }}
     steps:
       - name: Tem mensagem nova?
