@@ -234,7 +234,7 @@ def importar(avisar) -> int:
                 avisar(f"🎟️ Cupons: não consegui montar a lista ({str(erro)[:150]})")
             _mudar(p["id"], {"status": "importado"})
             continue
-        if str(p.get("loja", "")).startswith("busca_"):        # resultado de busca: manda a lista
+        if str(p.get("loja", "")).startswith("busca_") and not dados.get("top5"):   # resultado de busca: manda a lista
             qual = str(p["loja"]).replace("busca_", "")
             try:
                 if dados.get("auto"):                           # fila automática: escolhe e põe na fila

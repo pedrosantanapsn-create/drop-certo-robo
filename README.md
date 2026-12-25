@@ -151,6 +151,7 @@ viram aviso para ela divulgar com `/cupom`. Texto, arte e vídeo são sempre os 
 | `TOP5_MERCADO_LIVRE` | true | Top 5 com os mais vendidos do Mercado Livre quando o ajudante está ligado (ele gera os meli.la); a Shopee fica de reserva |
 | `TOP5_ML_SEM_PRECO` | true | o Mercado Livre não libera o preço pela API: o Top 5 dele sai sem preço ("preço de hoje no link") e sem "até R$ X"; `false` volta a exigir preço (na prática, sai a Shopee) |
 | `TOP5_OUTRAS_LOJAS` | true | no Top 5 de produtos escolhidos, mostra o menor preço visto do mesmo modelo na Shopee e nas lojas da Awin (KaBuM); o Mercado Livre continua como link principal |
+| `TOP5_AMAZON` | true | no Top 5 de produtos escolhidos, o ajudante busca cada modelo na Amazon (página de busca, no navegador do servidor) e o preço entra na comparação; `false` desliga |
 | `MUSICA_FUNDO` / `VOLUME_MUSICA` | true / 0.12 | música da biblioteca por baixo da narração |
 
 **Supabase:** tabelas `produtos` (site), `config` (estado do robô), `cliques` (só inserção pública);

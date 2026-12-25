@@ -24,8 +24,9 @@ from html import escape
 from pathlib import Path
 
 import requests
+from urllib.parse import quote_plus
 
-from . import (ajudante, arte, awin, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
+from . import (ajudante, amazon, arte, awin, config, gemini, instagram, marcas, mercadolivre, precos, quero, rastreio, relatorio,
                shopee, sugestoes, supabase, telegram, tiktok, video)
 from .fila import FUSO
 from .produto import formatar_preco
@@ -578,9 +579,56 @@ def juntar_ofertas(itens: list[dict], palavra: str) -> list[dict]:
                     ofertas.append({"loja": "Shopee", "preco": float(preco), "link": link})
             except Exception as erro:  # noqa: BLE001
                 print(f"::warning::Top 5 outras lojas (Shopee): {str(erro)[:120]}")
+        try:
+            da_amazon = _oferta_amazon(it, fichas, palavra, min((o["preco"] for o in ofertas), default=0) * 0.5)
+            if da_amazon:
+                ofertas.append(da_amazon)
+        except Exception as erro:  # noqa: BLE001
+            print(f"::warning::Top 5 outras lojas (Amazon): {str(erro)[:120]}")
         if ofertas:
             it["ofertas"] = sorted(ofertas, key=lambda o: o["preco"])
     return itens
+
+
+def _pedir_amazon(itens: list[dict], marca: str) -> None:
+    """Pede ao ajudante a busca de cada modelo na Amazon (o resultado é lido na hora do vídeo). Decisão de
+    Pedro em 25/12/2026, ciente de que é leitura da página de busca no navegador dele."""
+    if not (config.TOP5_OUTRAS_LOJAS and config.TOP5_AMAZON and config.AMAZON_TAG):
+        return
+    for n, it in enumerate(itens):
+        if not _modelo_comparavel(it.get("modelo", "")):
+            continue
+        it["pedido_az"] = f"top5:{marca}:az:{n}"
+        try:
+            ajudante.pedir(it["pedido_az"], ajudante.BUSCAS["amazon"]["url"].format(termo=quote_plus(it["modelo"])),
+                           {"top5": True, "termo": it["modelo"]}, loja=ajudante.BUSCAS["amazon"]["loja"])
+        except Exception as erro:  # noqa: BLE001
+            print(f"::warning::Top 5 Amazon (pedido): {str(erro)[:120]}")
+
+
+def _oferta_amazon(it: dict, fichas: set[str], palavra: str, piso: float) -> dict | None:
+    """Oferta da Amazon para o item, se a busca pedida ao ajudante já voltou: o anúncio mais barato que tem
+    todas as palavras do modelo, é do tipo do tema e não está muito abaixo das outras lojas."""
+    if not it.get("pedido_az") or not config.AMAZON_TAG:
+        return None
+    linhas = ajudante._ler({"chave": f"eq.{it['pedido_az']}", "select": "id,status,dados"})
+    achados = []
+    for l in linhas:
+        if l.get("status") != "pronto":
+            continue
+        for a in (l.get("dados") or {}).get("resultado") or []:
+            nome, preco, asin = str(a.get("nome") or ""), sugestoes._num(a.get("preco"), None), str(a.get("id") or "")
+            if (preco and preco >= piso and re.fullmatch(r"[A-Z0-9]{10}", asin) and fichas <= _fichas(nome)
+                    and _e_do_tipo(nome, palavra)):
+                achados.append((preco, asin))
+        try:
+            ajudante._mudar(l["id"], {"status": "importado"})
+        except Exception:  # noqa: BLE001
+            pass
+    if not achados:
+        return None
+    preco, asin = min(achados)
+    return {"loja": "Amazon", "preco": float(preco), "link": f"https://www.amazon.com.br/dp/{asin}?tag={config.AMAZON_TAG}"}
 
 
 def _menor(item: dict) -> dict | None:
@@ -946,7 +994,7 @@ CRITERIOS = {"avaliados": "pela nota e pelas vendas de quem comprou",
 def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
     base = (f"custo-benefício: {titulo}" if modo == "custo"
             else f"{titulo} que a gente indica" if modo == "selecao"
-            else f"{titulo} mais vendidos" if modo == "vendidos" else f"{titulo} mais bem avaliados")
+            else f"mais vendidos em {titulo}" if modo == "vendidos" else f"{titulo} mais bem avaliados")
     return base + (f" até R$ {int(teto)}" if teto else "")
 
 
@@ -1053,6 +1101,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
         nota_precos = (f"💰 Preços vistos hoje às {datetime.now(FUSO):%Hh%M} só em: {vistas}. É o menor que vimos nessas "
                        "lojas, e pode mudar. No Mercado Livre, o preço está no link." if vistas
                        else "💰 Preço de hoje: veja no link de cada produto.")
+        if "Amazon" in vistas:                 # frase exigida pelo Programa de Associados
+            nota_precos += " " + amazon.AVISO
         hashtags = ("#top5 #achadinhos #tecnologia #custobeneficio #oferta" if _e_tecnologia(palavra)
                     else "#top5 #achadinhos #casa #custobeneficio #oferta")
         legenda_redes = "\n".join([f"🏆 Top {len(itens)} {titulo_video}", f"(ranking {criterio})", "",
@@ -1241,6 +1291,8 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             origem, tecnologia, modo_ml = "rodizio", True, "vendidos"
         if len(itens_ml) >= 3:           # Mercado Livre na frente; a lista da Shopee fica de reserva
             _pedir_links_ml(itens_ml, f"{_hoje()}:{hora_do_post}")
+            if modo_ml == "selecao":
+                _pedir_amazon(itens_ml, f"{_hoje()}:{hora_do_post}")
             supabase.gravar_config(chave_estado, json.dumps({
                 "data": _hoje(), "fase": "previa", "categoria": categoria, "itens": itens if len(itens) >= 3 else [],
                 "modo": modo, "ml": itens_ml, "modo_ml": modo_ml, "origem": origem, "tecnologia": tecnologia},
