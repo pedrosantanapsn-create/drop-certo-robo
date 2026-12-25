@@ -23,6 +23,7 @@ from . import ajudante, awin, config, fila, marcas, mercadolivre, nota, precos, 
 from .produto import Produto, formatar_preco
 
 CHAVE = "reabastecer_proximo"
+CHAVE_LOJAS = "reabastecer_lojas_proximo"     # próximo reforço das outras lojas (KaBuM, Amazon, Terabyte, ML)
 INTERVALO_MIN_H = 2
 
 
@@ -52,20 +53,26 @@ def se_for_hora(enviar) -> int:
     if not (config.FILA_AUTOMATICA and supabase.ativo() and fila.ativa()):
         return 0
     valor = str((supabase.ler_config(CHAVE) or {}).get("valor", ""))
-    if not valor.isdigit() or time.time() < int(valor):
-        return 0
-    if fila.itens():
-        supabase.gravar_config(CHAVE, "")          # ainda tem fila: nada a fazer
-        return 0
     agora = datetime.now(fila.FUSO)
-    if not (config.POSTAR_DAS <= agora.hour < config.POSTAR_ATE - 1):
-        agendar(0)
-        return 0
-    # tenta de novo em 2 h se não achar nada agora
-    supabase.gravar_config(CHAVE, str(int(time.time() + INTERVALO_MIN_H * 3600)))
+    na_janela = config.POSTAR_DAS <= agora.hour < config.POSTAR_ATE - 1
+    so_outras = False        # reforço por relógio: a fila tem ofertas (dos canais), mas quase só de uma loja
+    if valor.isdigit() and time.time() >= int(valor) and not fila.itens():
+        if not na_janela:
+            agendar(0)
+            return 0
+        # tenta de novo em 2 h se não achar nada agora
+        supabase.gravar_config(CHAVE, str(int(time.time() + INTERVALO_MIN_H * 3600)))
+    else:
+        if valor.isdigit() and time.time() >= int(valor):
+            supabase.gravar_config(CHAVE, "")      # ainda tem fila: o reabastecimento completo não é preciso
+        proximo = str((supabase.ler_config(CHAVE_LOJAS) or {}).get("valor", ""))
+        if not config.FILA_LOJAS_HORAS or not na_janela or (proximo.isdigit() and time.time() < int(proximo)):
+            return 0
+        supabase.gravar_config(CHAVE_LOJAS, str(int(time.time() + config.FILA_LOJAS_HORAS * 3600)))
+        so_outras = True
 
     textos, linhas = [], []
-    if shopee.ativo() and config.FILA_AUTO_SHOPEE:
+    if shopee.ativo() and config.FILA_AUTO_SHOPEE and not so_outras:
         try:
             for n in sugestoes.buscar_shopee(quantas=config.FILA_AUTO_SHOPEE, so_marca=True):
                 if n.get("_link"):
@@ -168,6 +175,13 @@ def se_for_hora(enviar) -> int:
     if buscas_pedidas:
         aviso_ml += ("\n🧩 Pedi ao ajudante para procurar ofertas em: " + ", ".join(buscas_pedidas)
                      + " — as melhores entram na fila quando ele devolver.")
+    if so_outras:
+        if textos:
+            fila.adicionar(textos)
+        if textos or aviso_ml:
+            enviar("🤖 Reforço de outras lojas na fila (para não sair só Shopee)"
+                   + (f" — coloquei {len(textos)}:\n\n" + "\n".join(linhas) if textos else ".") + aviso_ml)
+        return len(textos)
     if not textos:
         enviar("🤖 A fila acabou e não achei ofertas novas boas agora. Tento de novo em 2 h "
                "(ou mande links / use /ofertas_pc)." + aviso_ml)

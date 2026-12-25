@@ -121,13 +121,24 @@ LOJAS_CONHECIDAS = re.compile(r"amazon\.|amzn\.|a\.co/|meli\.la|mercadoli|shopee
                              r"terabyteshop|casasbahia|magazineluiza|magalu|aliexpress|tiktok\.com|pontofrio", re.I)
 
 
+def _e_loja_conhecida(link: str) -> bool:
+    """O ENDEREÇO do link é de uma loja conhecida? Olha só o domínio: "aoferta.net/001-Kabum" tem "kabum" no
+    texto, mas é o encurtador de outro canal (por isso 197 ofertas da KaBuM saíram com o link de terceiros)."""
+    from urllib.parse import urlparse
+    try:
+        host = urlparse(link if "://" in link else f"https://{link}").netloc.lower()
+    except ValueError:
+        return False
+    return bool(host and LOJAS_CONHECIDAS.search(host + "/"))
+
+
 def _abrir_encurtador(link: str) -> str:
     """Link encurtado de outro canal (aoferta.net, bit.ly…): segue os redirecionamentos até a loja."""
     from urllib.parse import urljoin
     import requests
     url = link
     for _ in range(6):
-        if LOJAS_CONHECIDAS.search(url):
+        if _e_loja_conhecida(url):
             return url
         try:
             r = requests.get(url, allow_redirects=False, timeout=20,
@@ -138,7 +149,7 @@ def _abrir_encurtador(link: str) -> str:
         if not proximo:
             return link
         url = urljoin(url, proximo)
-    return url if LOJAS_CONHECIDAS.search(url) else link
+    return url if _e_loja_conhecida(url) else link
 
 
 def _parecidos(a: str, b: str) -> bool:
@@ -224,11 +235,19 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
     # nome que veio com o preço grudado no fim ("… Apoio Pia - R$ 277,44")
     produto.nome = re.sub(r"\s*[-–|]\s*R\$\s?[\d.,]+\s*$", "", produto.nome or "").strip()
 
-    if not LOJAS_CONHECIDAS.search(produto.link):
+    if not _e_loja_conhecida(produto.link):
         aberto = _abrir_encurtador(produto.link)
         if aberto != produto.link:
             status.append("• Link encurtado de outro canal: abri até a loja")
-            produto.link = aberto
+            produto.link, produto.url_final = aberto, ""
+        elif de_canal:
+            # Oferta de outro canal cujo link não abriu até uma loja: publicar seria divulgar o link DELE
+            # (sem comissão para você e contra a regra de não copiar link de outros canais).
+            print(f"::warning::Link de outro canal não abriu até a loja, não postei: {produto.link[:80]}")
+            telegram.enviar_texto(chat_id, "🛑 Não postei: o link desta oferta é de outro canal e não consegui "
+                                           f"abrir até a loja para trocar pelo seu.\n{produto.link[:120]}")
+            shutil.rmtree(pasta, ignore_errors=True)
+            return
 
     # Amazon: confere se o link tem a SUA tag de associado (sem ela, não há comissão)
     if amazon.e_amazon(produto.link):
@@ -276,6 +295,11 @@ def processar_oferta(mensagem: dict, chat_id) -> None:
         except Exception as erro:  # noqa: BLE001
             status.append(f"• Awin: não consegui gerar o link ({str(erro)[:100]})")
             print(f"::warning::Awin: {str(erro)[:200]}")
+            if de_canal:       # oferta automática de canal: sem o seu link da Awin não há comissão, então não sai
+                telegram.enviar_texto(chat_id, "🛑 Não postei: a Awin não gerou o seu link para esta oferta "
+                                               f"({str(erro)[:100]}).\n{produto.link[:120]}")
+                shutil.rmtree(pasta, ignore_errors=True)
+                return
 
     # Mercado Livre: link de OUTRA pessoa (copiado de outro canal) ou sem afiliado → vira o SEU
     if mercadolivre.e_mercadolivre(produto.link):

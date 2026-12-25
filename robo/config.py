@@ -182,6 +182,8 @@ AJUDANTE = _env_bool("AJUDANTE", True)
 # Canais-fonte (canais públicos de ofertas no Telegram lidos pelo robô) — ver robo/canais.py
 CANAIS_MAX_DIA = max(int(_env("CANAIS_MAX_DIA", "100") or 100), 100)      # ofertas por dia vindas dos canais
 CANAIS_FILA_MAX = max(int(_env("CANAIS_FILA_MAX", "40") or 40), 40)    # não pega mais se a fila já tem isso
+CANAIS_SHOPEE_PCT = min(max(int(_env("CANAIS_SHOPEE_PCT", "50") or 50), 10), 100)   # parte da fila que pode ser Shopee vinda dos canais (100 = sem limite)
+FILA_LOJAS_HORAS = float(_env("FILA_LOJAS_HORAS", "4") or 0)   # de quantas em quantas horas a fila automática reforça KaBuM, Amazon, Terabyte e ML mesmo com a fila cheia (0 = só quando esvazia)
 CANAIS_MINUTOS = int(_env("CANAIS_MINUTOS", "10") or 10)      # de quanto em quanto tempo olha os canais
 # Canais que põem a marca/logo deles nas fotos: o robô NÃO usa a foto do post deles (só a foto oficial da loja).
 # Lista separada por vírgula; "todos" = nunca usar foto de canal nenhum.
