@@ -129,6 +129,10 @@ jobs:
           RANKING=$(curl -s "${SUPABASE_URL}/rest/v1/config?chave=eq.ranking_proximo&select=valor" \
             -H "apikey: ${SUPABASE_SERVICE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_KEY}" \
             | grep -o '"valor":"[0-9]*"' | grep -o '[0-9]\+' || true)
+          # Vídeo Top 5 do almoço (prévia 11h / post 12h)
+          RANKING_ALMOCO=$(curl -s "${SUPABASE_URL}/rest/v1/config?chave=eq.ranking_proximo_almoco&select=valor" \
+            -H "apikey: ${SUPABASE_SERVICE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_KEY}" \
+            | grep -o '"valor":"[0-9]*"' | grep -o '[0-9]\+' || true)
           # Top do dia no canal (21h)
           TOP=$(curl -s "${SUPABASE_URL}/rest/v1/config?chave=eq.top_proximo&select=valor" \
             -H "apikey: ${SUPABASE_SERVICE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_KEY}" \
@@ -182,6 +186,9 @@ jobs:
             echo "tem=sim" >> "$GITHUB_OUTPUT"
           elif [ -n "$RANKING" ] && [ "$(date +%s)" -ge "$RANKING" ]; then
             echo "Vídeo Top 5 (prévia/post ou primeira marcação)."
+            echo "tem=sim" >> "$GITHUB_OUTPUT"
+          elif [ -n "$RANKING_ALMOCO" ] && [ "$(date +%s)" -ge "$RANKING_ALMOCO" ]; then
+            echo "Vídeo Top 5 do almoço (prévia/post)."
             echo "tem=sim" >> "$GITHUB_OUTPUT"
           elif [ -n "$TOP" ] && [ "$(date +%s)" -ge "$TOP" ]; then
             echo "Hora do Top do dia."
