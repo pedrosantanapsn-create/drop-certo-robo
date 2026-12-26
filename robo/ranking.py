@@ -467,6 +467,11 @@ RE_KIT = re.compile(r"\bkit\b|\bcombo\b|\bconjunto\b|\+|\bteclado e mouse\b|\bmo
                     r"\bcom mouse\b|\b\d+ ?(?:unidades|pe[cç]as|un)\b|\bpack\b", re.I)
 
 
+# Variante de outro idioma/teclado (ex.: "K380s … idioma espanhol", "K250 rosa (esp)"): o motivo da pesquisa fala
+# do produto vendido no Brasil ("padrão ABNT2"); com a variante estrangeira a frase ficaria errada (CDC art. 37).
+RE_VARIANTE = re.compile(r"espanhol|español|\besp\b|\blatam\b|\bingl[eê]s\b|\blayout us\b|\bus int", re.I)
+
+
 def _tipo(palavra: str) -> str:
     """Tipo do produto do tema: a primeira palavra ('teclado sem fio' → 'teclado'). Para um modelo já escolhido
     pelo nome, exigir o tema inteiro no anúncio barraria 'Teclado Bluetooth Logitech K380s' (não diz 'sem fio')."""
@@ -477,7 +482,8 @@ def _mesmo_modelo(pedido: set[str], modelo: str, nome: str) -> bool:
     """O anúncio é o MESMO produto do modelo pedido? Tem todas as palavras do modelo e não é kit/combo com
     outro item (a não ser que o modelo pedido já seja um kit). Sem isso o vídeo mostraria o kit teclado + mouse
     no lugar do teclado, e a comparação de preço misturaria kit com produto avulso."""
-    return pedido <= _fichas(nome) and (bool(RE_KIT.search(modelo)) or not RE_KIT.search(nome))
+    return (pedido <= _fichas(nome) and (bool(RE_KIT.search(modelo)) or not RE_KIT.search(nome))
+            and (bool(RE_VARIANTE.search(modelo)) or not RE_VARIANTE.search(nome)))
 
 
 def _achar_no_catalogo(modelo: str) -> str | None:
@@ -502,7 +508,7 @@ def diagnostico_modelo(texto: str) -> str:
         return f"🔎 Modelo '{modelo}'\n\n❌ A busca de produtos da API respondeu com erro: {str(erro)[:300]}"
     escolhido = _achar_no_catalogo(modelo) if achados else None
     linhas = [f"🔎 Modelo '{modelo}': a API devolveu {len(achados)} produto(s) de catálogo.", ""]
-    linhas += [f"{'✅' if a.get('id') == escolhido else '🚫 kit' if RE_KIT.search(str(a.get('name') or '')) and not RE_KIT.search(modelo) else '•'} "
+    linhas += [f"{'✅' if a.get('id') == escolhido else '🚫 kit' if RE_KIT.search(str(a.get('name') or '')) and not RE_KIT.search(modelo) else '🚫 outro idioma' if RE_VARIANTE.search(str(a.get('name') or '')) and not RE_VARIANTE.search(modelo) else '•'} "
                f"{str(a.get('name') or '')[:70]} ({a.get('id')})" for a in achados]
     linhas += ["", "O robô usaria o marcado com ✅." if escolhido
                else "Nenhum resultado serve (falta palavra do modelo ou é kit com outro produto): o robô não usaria nenhum.", "Nada foi publicado."]
@@ -646,6 +652,23 @@ def _oferta_amazon(it: dict, fichas: set[str], palavra: str, piso: float) -> dic
         return None
     preco, asin = min(achados)
     return {"loja": "Amazon", "preco": float(preco), "link": f"https://www.amazon.com.br/dp/{asin}?tag={config.AMAZON_TAG}"}
+
+
+def _completar_com_outras_lojas(itens: list[dict], com_link: list[dict], palavra: str) -> list[dict]:
+    """Modo seleção: produto cujo meli.la não chegou entra com o SEU link da loja de menor preço visto (KaBuM
+    pela Awin, Shopee, Amazon), na posição que a pesquisa deu. Produto sem link nenhum fica de fora. Assim um
+    dia ruim do gerador de links do Mercado Livre não derruba o vídeo inteiro (26/12/2026: 1 de 5 chegou)."""
+    prontos = {it.get("pedido"): it for it in com_link}
+    faltam = [it for it in itens if it.get("pedido") not in prontos]
+    if faltam:
+        juntar_ofertas(faltam, palavra)
+    lista = []
+    for it in itens:
+        if it.get("pedido") in prontos:
+            lista.append(prontos[it["pedido"]])
+        elif _menor(it):
+            lista.append({**it, "link": _menor(it)["link"], "loja": _menor(it)["loja"], "sem_ml": True})
+    return lista
 
 
 def _menor(item: dict) -> dict | None:
@@ -1116,7 +1139,8 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                         for p in range(1, len(itens) + 1)]
         vistas = _lojas_vistas(itens)
         nota_precos = (f"💰 Preços vistos hoje às {datetime.now(FUSO):%Hh%M} só em: {vistas}. É o menor que vimos nessas "
-                       "lojas, e pode mudar. No Mercado Livre, o preço está no link." if vistas
+                       "lojas, e pode mudar."
+                       + ("" if all(i.get("sem_ml") for i in itens) else " No Mercado Livre, o preço está no link.") if vistas
                        else "💰 Preço de hoje: veja no link de cada produto.")
         if "Amazon" in vistas:                 # frase exigida pelo Programa de Associados
             nota_precos += " " + amazon.AVISO
@@ -1146,7 +1170,7 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
                     valor = "" if sem_preco else f" — {formatar_preco(it['preco'])}"
                     rotulo = "Mercado Livre ➜" if it.get("ofertas") else "ver ➜"
                     partes.append(f"{p}. {escape(curtos[p - 1])}{valor}{extra}  "
-                                  f"<a href=\"{escape(url)}\">{rotulo}</a>"
+                                  + ("" if it.get("sem_ml") else f"<a href=\"{escape(url)}\">{rotulo}</a>")
                                   + "".join(f" · <a href=\"{escape(rastreio.link(str(o['link']), None, curtos[p - 1]))}\">"
                                             f"{escape(o['loja'])} {formatar_preco(o['preco'])} ➜</a>"
                                             for o in it.get("ofertas") or []))
@@ -1344,6 +1368,15 @@ def _turno_se_for_hora(turno: tuple, enviar) -> bool:
             _fora_da_tecnologia.add(palavra)
         if estado.get("ml"):
             com_link = _receber_links_ml(estado["ml"])
+            if estado.get("modo_ml") == "selecao" and len(com_link) < len(estado["ml"]):
+                chegaram = len(com_link)
+                try:
+                    com_link = _completar_com_outras_lojas(estado["ml"], com_link, palavra)
+                except Exception as erro:  # noqa: BLE001
+                    print(f"::warning::Top 5 seleção, outras lojas: {str(erro)[:150]}")
+                if len(com_link) > chegaram:
+                    enviar(f"🏆 Top 5 das {hora_do_post}h: o ajudante devolveu só {chegaram} link(s) meli.la; "
+                           f"{len(com_link) - chegaram} produto(s) entram com o seu link de outra loja.")
             if len(com_link) >= 3:
                 if estado.get("modo_ml") == "selecao":
                     juntar_ofertas(com_link, palavra)          # preço das outras lojas visto na hora do vídeo
