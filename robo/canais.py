@@ -201,6 +201,9 @@ RE_LOJAS = re.compile(r"shopee\.|shp\.ee|meli\.la|mercadoli[bv]re\.com|amazon\.c
                       r"kabum\.com\.br|terabyteshop\.com\.br|awin1\.com|tidd\.ly", re.I)
 
 
+RE_SHOPEE = re.compile(r"^https?://[^/\s]*(?:shopee\.|shp\.ee)", re.I)
+
+
 def _link_de_loja_afiliada(link: str) -> str:
     """O link (abrindo encurtadores como aoferta.net) se for de loja em que ela é afiliada; senão ''."""
     url = link
@@ -433,6 +436,11 @@ def rodar(avisar) -> int:
     na_fila = len(itens_fila)
     chaves_fila = {_chave_produto(_campo(str(i.get("texto") or ""), "nome")) for i in itens_fila}
     novas, pedidas, cupons, origem = [], 0, [], set()
+    # A Shopee não pode tomar a fila inteira: acima do teto, oferta nova da Shopee é pulada e a vaga fica
+    # para as outras lojas (pedido de Pedro em 25/12/2026: as ofertas saíam quase só da Shopee).
+    teto_shopee = config.CANAIS_FILA_MAX * config.CANAIS_SHOPEE_PCT // 100
+    shopee_na_fila = sum(1 for i in itens_fila if RE_SHOPEE.search(str(i.get("texto") or "").split("\n")[0]))
+    puladas_shopee = 0
     for canal in canais:
         try:
             posts = ler_canal(canal)
@@ -462,6 +470,11 @@ def rodar(avisar) -> int:
                 link = oferta.splitlines()[0]
                 if not _link_de_loja_afiliada(link):
                     continue                              # loja em que você não é afiliada: não dá comissão
+                if RE_SHOPEE.search(link):
+                    if shopee_na_fila >= teto_shopee:
+                        puladas_shopee += 1
+                        continue
+                    shopee_na_fila += 1
                 vistos[chave] = carimbo
                 chaves_fila.add(chave)
                 oferta = _guardar_foto(oferta)
@@ -489,6 +502,8 @@ def rodar(avisar) -> int:
     supabase.gravar_config(CHAVE_VISTOS, json.dumps(dict(sorted(vistos.items(), key=lambda kv: kv[1])[-600:])))
     supabase.gravar_config(CHAVE_DIA, json.dumps(dia))
     publicar_para_o_vigia(canais, estado)
+    if puladas_shopee:
+        print(f"Canais: pulei {puladas_shopee} oferta(s) da Shopee (teto de {teto_shopee} na fila)")
     if novas:
         fila.adicionar(novas)
     if novas or pedidas:
