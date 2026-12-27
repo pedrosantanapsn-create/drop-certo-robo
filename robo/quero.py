@@ -102,7 +102,7 @@ def _cartoes(itens: list[dict], nomes: list[str]) -> list[dict]:
             preco = f"Preços de {hoje}, podem mudar" if ofertas else "Preço de hoje no link"
         cartao = {"title": f"{pos}. {nome}"[:80],
                   "subtitle": f"{preco} · #publi, link de afiliado"[:80],
-                  "buttons": [_botao(str(item.get("loja") or "Ver na loja"), None, item["link"]),
+                  "buttons": [*([] if item.get("sem_ml") else [_botao(str(item.get("loja") or "Ver na loja"), None, item["link"])]),
                               *(_botao(o["loja"], o["preco"], o["link"]) for o in ofertas)]}
         if str(item.get("imagem") or "").startswith("http"):
             cartao["imageUrl"] = re.sub(r"^http://", "https://", item["imagem"])
