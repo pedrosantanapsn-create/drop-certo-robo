@@ -1,7 +1,7 @@
 // VIGIA DE GIFT CARDS — uso pessoal, separado das ofertas do Drop Certo. Vem DESLIGADO (liga na janelinha).
 // Deixa um canal do WhatsApp aberto no WhatsApp Web e, quando sai mensagem nova, manda a foto e o texto para a
 // função gift-aviso (Supabase), que lê o código e avisa no Telegram. Se o resgate automático estiver ligado,
-// tenta o código UMA vez na página da loja (Epic ou Xbox). Diante de verificação anti-robô ele para e avisa: não contorna.
+// tenta o código UMA vez na página da loja (Epic ou Xbox); só repete se o site da loja cair no meio. Diante de verificação anti-robô ele para e avisa: não contorna.
 // O resgate mexe na conta da pessoa e pode ir contra os termos da loja, por isso cada uma tem uma chave própria.
 
 const GIFT_FUNCAO = SUPABASE + "/functions/v1/gift-aviso";
@@ -226,6 +226,9 @@ function naPaginaEpic(acao, codigo, textoAntes) {
   const campo = campos.find((i) => /code|c[óo]digo|\bpin\b/i.test(dica(i))) || (campos.length === 1 ? campos[0] : null);
   const enviar = botoes.find((b) => /^(redeem|resgatar)$/i.test(rotulo(b)) && b.tagName !== "A" && !b.closest("header, nav"));
 
+  // Página de erro do próprio site (visto em 28/12/2026: "500 SERVER ERROR We are currently doing some updates to the site")
+  if (!campo && /\b50[0-4]\s*(internal )?server error|doing some updates to the site|(bad gateway|service unavailable|gateway time-?out)/i.test(texto)) return { estado: "foraDoAr", texto, novo: texto.slice(0, 600) };
+
   if (acao === "olhar") return { estado: campo && enviar ? "pronto" : "carregando", texto };
   if (acao === "escrever") {
     if (!campo) return { estado: "semCampo" };
@@ -312,7 +315,7 @@ function naPaginaXbox(acao, codigo, textoAntes) {
 // ---------------------------------------------------------------------------------------------
 
 // Com vários quadros, vale a resposta mais importante
-const ORDEM_ESTADOS = ["verificacao", "login", "usado", "limite", "regiao", "invalido", "pagamento", "confirmou", "resgatado",
+const ORDEM_ESTADOS = ["verificacao", "login", "foraDoAr", "usado", "limite", "regiao", "invalido", "pagamento", "confirmou", "resgatado",
                        "pronto", "escrito", "enviado", "esperando", "botaoParado", "semCampo", "carregando", "nada"];
 async function olharLoja(loja, tabId, acao, codigo, textoAntes) {
   try {
@@ -336,21 +339,38 @@ async function abrirLoja(loja) {
     await dormir(300);
     r = await olharLoja(loja, aba.id, "olhar");
     if (r.estado === "pronto" && ++seguidas >= 2) break;             // duas olhadas iguais: a página assentou
-    if (r.estado === "verificacao" || r.estado === "login") { if (++seguidas >= 4) break; }
+    if (["verificacao", "login", "foraDoAr"].includes(r.estado)) { if (++seguidas >= 4) break; }
     else if (r.estado === "carregando") seguidas = 0;
   }
-  return { loja, tabId: aba.id, estado: r.estado, texto: r.texto || "" };
+  return { loja, tabId: aba.id, estado: r.estado, texto: r.texto || "", novo: r.novo };
 }
 
 const fecharLoja = async (tabId) => { try { await chrome.tabs.remove(tabId); } catch (_) { /* já fechada */ } await chrome.storage.local.remove("giftAbaLoja"); };
 
-// Uma única tentativa por código. A aba só fica aberta quando a pessoa precisa terminar.
+// Cada código é tentado uma vez. Só o site da loja fora do ar permite repetir, no máximo mais duas vezes.
+const ESPERAS_FORA_DO_AR = [4000, 15000];
 async function resgatarNaLoja(loja, codigo, abaPronta) {
   const { giftTentados = [] } = await ler(["giftTentados"]);
   if (giftTentados.includes(codigo)) return { estado: "repetido" };
   await guardar({ giftTentados: [...giftTentados, codigo].slice(-200) });
+  const limite = Date.now() + 120000;                // o Chrome encerra tarefa longa da extensão: não começa outra depois disso
+  let r = await tentarNaLoja(loja, codigo, abaPronta), caiuDepoisDeEnviar = false;
+  for (const espera of ESPERAS_FORA_DO_AR) {
+    if (r.estado !== "foraDoAr") break;
+    caiuDepoisDeEnviar = caiuDepoisDeEnviar || !!r.enviado;
+    if (Date.now() + espera > limite) break;
+    await dormir(espera);
+    r = await tentarNaLoja(loja, codigo);            // abrirLoja fecha a aba com erro
+  }
+  // O envio que caiu pode ter valido: "já usado" na repetição não prova que foi outra pessoa
+  if (r.estado === "usado" && caiuDepoisDeEnviar) r.estado = "usadoAposQueda";
+  return r;
+}
+
+// A aba só fica aberta quando a pessoa precisa terminar.
+async function tentarNaLoja(loja, codigo, abaPronta) {
   const aba = await (abaPronta || abrirLoja(loja));
-  const parou = (r) => ({ estado: r.estado === "verificacao" || r.estado === "login" ? r.estado : "naoAbriu" });
+  const parou = (r) => ({ estado: ["verificacao", "login", "foraDoAr"].includes(r.estado) ? r.estado : "naoAbriu", novo: r.novo });
   if (aba.estado !== "pronto") return parou(aba);
   let r = await olharLoja(loja, aba.tabId, "escrever", codigo);
   if (r.estado !== "escrito") return parou(r);
@@ -376,6 +396,7 @@ async function resgatarNaLoja(loja, codigo, abaPronta) {
     if (!["confirmou", "esperando", "carregando", "nada"].includes(r.estado)) break;
   }
   if (r.estado === "resgatado" || RECUSAS.includes(r.estado)) await fecharLoja(aba.tabId);
+  else if (r.estado === "foraDoAr") r.enviado = true;
   else if (!["verificacao", "login", "pagamento"].includes(r.estado)) r.estado = "semResposta";
   return r;
 }
@@ -383,6 +404,8 @@ async function resgatarNaLoja(loja, codigo, abaPronta) {
 const RESULTADOS_GIFT = {
   resgatado: "✅ Resgatado na sua conta. Confira o saldo.",
   usado: "❌ O código já tinha sido usado por outra pessoa.",
+  usadoAposQueda: "⚠️ O site da loja caiu depois que enviei o código. Tentei de novo e ela disse que ele já foi usado. Confira o saldo: pode ter entrado na sua conta na primeira vez.",
+  foraDoAr: "⚠️ O site da loja está fora do ar. Tentei algumas vezes e não consegui confirmar. Tente você agora pelo botão, porque o código ainda pode estar valendo.",
   invalido: "❌ A loja não aceitou o código. Pode ser erro de leitura: confira na foto e tente você mesmo.",
   regiao: "❌ A loja recusou por causa do país ou da moeda da conta.",
   limite: "⏸️ A loja pediu para esperar antes de tentar de novo. Tente você mesmo mais tarde.",
@@ -491,7 +514,7 @@ chrome.runtime.onMessage.addListener((msg, de, responder) => {
       }
       await fecharLoja(aba.tabId);
       await guardar({ giftEstado: "Teste do resgate " + loja.nome + ": " + ({ pronto: "conta logada e campo do código encontrado.", login: "a conta não está logada neste navegador.",
-        verificacao: "apareceu verificação anti-robô; o resgate automático pararia aqui." }[aba.estado] || "não achei o campo do código na página. Quadros: " + quadros + ".") });
+        verificacao: "apareceu verificação anti-robô; o resgate automático pararia aqui.", foraDoAr: "o site da loja está fora do ar agora; teste mais tarde." }[aba.estado] || "não achei o campo do código na página. Quadros: " + quadros + ".") });
     })().then(() => responder({ ok: true }));
     return true;
   }
