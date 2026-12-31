@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -116,6 +117,37 @@ def _apagar_partes(ident: str) -> None:
         print(f"::warning::Gemini (limpeza): {str(erro)[:100]}")
 
 
+# Frase da capa por estilo do Muse (o "adivinha" não pode mostrar o preço na capa: estraga a brincadeira)
+FRASE_CAPA = {"achado-relampago": "Olha o que eu achei!", "adivinha-o-preco": "Adivinha o preço?"}
+
+
+def capa(pedido: dict, pasta: Path) -> Path | None:
+    """Capa com a foto real do produto. Os vídeos do Muse começam num fundo colorido, com o produto ainda entrando."""
+    from . import arte, montagem, video
+    from .produto import Produto
+    dados = pedido.get("dados") or {}
+    cores = config.COR_FUNDO, config.COR_DESTAQUE
+    try:
+        r = requests.get(str(pedido.get("url") or ""), timeout=30)
+        r.raise_for_status()
+        foto = pasta / "foto_capa.jpg"
+        foto.write_bytes(r.content)
+        nome, estilo = str(dados.get("nome") or ""), str(dados.get("estilo") or "")
+        adivinha = estilo == "adivinha-o-preco"
+        preco = float(dados["preco"]) if dados.get("preco") not in (None, "") and not adivinha else None
+        curto = re.sub(r"(\s+(com|sem|de|para|e|em|a|o))+$", "", montagem._nome_curto(nome, 7), flags=re.I)
+        modelo = video.MODELOS[sum(nome.encode()) % len(video.MODELOS)]      # só as cores; a voz continua a mesma
+        config.COR_FUNDO, config.COR_DESTAQUE = modelo["fundo"], modelo["destaque"]
+        return arte.capa_produto(Produto(link="", nome=nome, preco=preco), FRASE_CAPA.get(estilo, "Olha esse achado!"),
+                                 curto, foto, pasta / "capa_ia.jpg",
+                                 sem_preco="Veja no vídeo" if adivinha else "Veja o preço no link")
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Capa do vídeo de IA: {str(erro)[:140]}")
+        return None
+    finally:
+        config.COR_FUNDO, config.COR_DESTAQUE = cores
+
+
 def publicar(pedido: dict, avisar) -> None:
     """O ajudante entregou o vídeo: junta os pedaços e publica."""
     import tempfile
@@ -149,14 +181,15 @@ def publicar(pedido: dict, avisar) -> None:
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Voz: não consegui pôr ({str(erro)[:120]}) — saiu só com a música")
         legenda = str(dados.get("legenda") or nome).rstrip() + AVISO_IA
+        imagem_capa = capa(pedido, pasta) if config.CAPA_PRODUTO else None
         if instagram.ativo():
             try:
-                status.append(f"• Instagram: Reels publicado ✅ {instagram.publicar_reels(final, legenda)}")
+                status.append(f"• Instagram: Reels publicado ✅ {instagram.publicar_reels(final, legenda, capa=imagem_capa)}")
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• Instagram: erro — {str(erro)[:160]}")
         if tiktok.ativo():
             try:
-                status.append(f"• TikTok: publicado ✅ {tiktok.publicar(final, legenda)}")
+                status.append(f"• TikTok: publicado ✅ {tiktok.publicar(final, legenda, capa=imagem_capa)}")
             except Exception as erro:  # noqa: BLE001
                 status.append(f"• TikTok: erro — {str(erro)[:160]}")
         try:
