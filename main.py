@@ -22,7 +22,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, whatsapp, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, quadro, quedas, quero, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
+from robo import aindavale, ajudante, alertas, amazon, arte, awin, busca, canais, canal, config, copiar, cupons, cuponslojas, geminivideo, whatsapp, nota, fila, instagram, instantaneo, legenda, mercadolivre, musicas, precos, prontos, quadro, quedas, quero, ranking, reabastecer, roteiros, terabyte, recorte, redes, relatorio, shopee, sugestoes, supabase, telegram, tiktok, top, verificador, video
 from robo.produto import Produto, _para_float, baixar_imagens, buscar_produto, formatar_preco, ler_mensagem
 
 AJUDA = """🤖 Robô Drop Certo
@@ -82,6 +82,7 @@ Comandos:
 /top_ml mouse sem fio até 120 — testa o que o Mercado Livre devolve para um tema do Top 5 (não publica)
 /top_modelo logitech k380s — testa se o robô acha um modelo no catálogo do Mercado Livre (não publica)
 /quero — teste do "Comente QUERO" no Top 5 do Instagram · /quero testar liga por 7 dias · /quero desligar para
+/prontos — animações prontas que vão sair no Instagram e no TikTok · /prontos adiar · /prontos cancelar · /prontos voltar
 /musica (mande o áudio) · /musicas · /tirar_musica N — músicas de fundo dos vídeos
 /cupom CODIGO descrição — cupom no canal com passo a passo; "hora: 00:00" agenda (/cupom sozinho = modelo)
 /cupons — cupons agendados · /cancelar_cupom CODIGO
@@ -945,6 +946,8 @@ def tratar(mensagem: dict) -> None:
         telegram.enviar_texto(chat_id, ranking.resumo_temas())
     elif comando == "/quero":
         telegram.enviar_texto(chat_id, quero.comando(" ".join(texto.split()[1:])))
+    elif comando == "/prontos":
+        telegram.enviar_texto(chat_id, prontos.comando(" ".join(texto.split()[1:])))
     elif comando == "/tema":
         telegram.enviar_texto(chat_id, ranking.tema_do_comando(" ".join(texto.split()[1:])))
     elif comando in ("/musicas", "/musica"):
@@ -1600,6 +1603,10 @@ def rodar_uma_vez() -> int:
         ranking.se_for_hora(lambda texto: telegram.enviar_texto(config.ADMIN_CHAT_ID, texto))
     except Exception as erro:  # noqa: BLE001
         print("Top 5:", erro, file=sys.stderr)
+    try:
+        prontos.se_for_hora(lambda texto: telegram.enviar_texto(config.ADMIN_CHAT_ID, texto))
+    except Exception as erro:  # noqa: BLE001
+        print("::warning::Vídeos prontos:", erro, file=sys.stderr)
     try:
         aindavale.postar_se_for_hora(lambda texto: telegram.enviar_texto(config.ADMIN_CHAT_ID, texto))
     except Exception as erro:  # noqa: BLE001
