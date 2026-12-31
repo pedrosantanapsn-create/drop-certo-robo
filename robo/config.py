@@ -136,6 +136,8 @@ WHATSAPP_LINK = _env("WHATSAPP_LINK", "https://whatsapp.com/channel/0029Vb8wBtz4
 
 # --- Vídeo "Top 5" (todo dia às 12h e às 20h; prévia uma hora antes) ---
 VIDEO_TOP = _env_bool("VIDEO_TOP", True)
+# Animações prontas da pasta prontos/ (robo/prontos.py): prévia no Telegram e publicação no dia marcado
+VIDEOS_PRONTOS = _env_bool("VIDEOS_PRONTOS", True)
 TOP_POR_DIA = min(max(int(_env("TOP_POR_DIA", "2") or 2), 1), 2)   # 1 = só o das 20h (como era até 22/12/2026)
 TOP5_MERCADO_LIVRE = _env_bool("TOP5_MERCADO_LIVRE", True)   # Top 5 com os mais vendidos do ML (meli.la pelo ajudante); Shopee de reserva
 TOP5_ML_SEM_PRECO = _env_bool("TOP5_ML_SEM_PRECO", True)     # o ML não libera o preço pela API: o Top 5 sai sem preço ("preço de hoje no link")
