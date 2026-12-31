@@ -232,10 +232,11 @@ VW, VH, VM = 1080, 1920, 72
 
 
 # Capa do vídeo: a grade do perfil corta o 9:16 no centro (3:4, y 240 a 1680). Tudo que importa fica dentro disso.
-# Medido na grade do Instagram: o ícone do Reels cobre x > 860 entre y 300 e 465; o contador de visualizações cobre
-# x < 400 entre y 1540 e 1640. Nada de texto nem mascote nesses dois cantos.
+# Medido nas grades reais: o ícone do Reels cobre x > 860 entre y 300 e 465; o contador de visualizações cobre
+# x < 440 entre y 1480 (TikTok) e 1640 (Instagram). Nada de texto, foto nem mascote nesses dois cantos.
 CAPA_X_ICONE = 850                 # até onde o título pode ir na altura do ícone
-MASCOTE_CAPA = (742, 1330, 290)    # x, y e diâmetro do círculo onde o mascote acena
+CAPA_Y_ICONE = 480                 # abaixo disso o título pode usar a largura toda
+MASCOTE_CAPA = (742, 1290, 290)    # x, y e diâmetro do círculo onde o mascote acena
 
 LEGENDA_Y = 1335   # topo da faixa de legendas animadas (altura ~200 px)
 
@@ -255,17 +256,36 @@ def _fundo_capa() -> Image.Image:
     return Image.composite(claro, Image.new("RGB", (VW, VH), cor), luz)
 
 
+def _linhas_capa(d, texto: str, f, y: int) -> list[str]:
+    """Quebra o título: as linhas na altura do ícone do Reels são mais curtas; as de baixo usam a largura toda."""
+    linhas, resto, alt = [], texto.split(), int(f.size * 1.06)
+    while resto:
+        largura = (CAPA_X_ICONE if y < CAPA_Y_ICONE else VW - VM) - VM
+        n = 1
+        while n < len(resto) and d.textlength(" ".join(resto[:n + 1]), font=f) <= largura:
+            n += 1
+        # "R$" nunca fica separado do valor
+        if n > 1 and n < len(resto) and resto[n - 1] == "R$":
+            n -= 1
+        linha = " ".join(resto[:n])
+        if d.textlength(linha, font=f) > largura:
+            return []                                 # uma palavra só já não cabe: precisa de letra menor
+        linhas.append(linha)
+        resto = resto[n:]
+        y += alt
+    return linhas
+
+
 def _titulo_capa(d, texto: str, y: int, y_max: int, tamanho: int = 116) -> None:
     """Frase grande à esquerda (longe do ícone do Reels); diminui até caber inteira em 3 linhas, sem cortar palavra."""
-    largura = CAPA_X_ICONE - VM
     while True:
         f = fonte("black", tamanho)
-        linhas = quebrar(d, texto, f, largura, 99)
+        linhas = _linhas_capa(d, texto, f, y)
         alt = int(tamanho * 1.06)
-        cabe = len(linhas) <= 3 and all(d.textlength(li, font=f) <= largura for li in linhas)
-        if (cabe and alt * len(linhas) <= y_max - y) or tamanho <= 56:
+        if (linhas and len(linhas) <= 3 and alt * len(linhas) <= y_max - y) or tamanho <= 44:
             break
         tamanho -= 4
+    linhas = linhas or quebrar(d, texto, f, CAPA_X_ICONE - VM, 3)
     y += max((y_max - y - alt * len(linhas)) // 2, 0)
     for linha in linhas[:3]:
         d.text((VM, y), linha, font=f, fill=config.COR_FUNDO)
@@ -292,14 +312,17 @@ def mascara_mascote() -> Image.Image:
     return grande.resize((lado, lado), Image.LANCZOS)
 
 
-def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) -> Path:
-    """Capa do vídeo (também é o 1º quadro): frase, produto grande, preço e o mascote pequeno no canto."""
+def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path,
+                 sem_preco: str = "Veja o preço no link") -> Path:
+    """Capa do vídeo (também é o 1º quadro): frase, produto grande, preço e o mascote pequeno no canto.
+
+    `sem_preco` = o que vai no lugar do preço quando o produto não tem preço."""
     img = _fundo_capa()
     d = ImageDraw.Draw(img)
-    _titulo_capa(d, (gancho or "Olha esse achado!").upper(), 280, 590)
-    cartao_produto(img, foto, (VM, 605, VW - VM, 1290), raio=60, ocupa=0.92, aparar=True, base=68)
+    _titulo_capa(d, (gancho or "Olha esse achado!").upper(), 270, 556)
+    cartao_produto(img, foto, (VM, 570, VW - VM, 1224), raio=60, ocupa=0.92, aparar=True, base=68)
     if p.desconto:
-        cx, cy, raio = VW - VM - 105, 710, 108
+        cx, cy, raio = VW - VM - 105, 675, 108
         d.ellipse((cx - raio, cy - raio, cx + raio, cy + raio), fill=config.COR_FUNDO)
         d.text((cx, cy - 14), f"-{p.desconto}%", font=fonte("black", 66), fill=config.COR_DESTAQUE, anchor="mm")
         d.text((cx, cy + 48), "OFF", font=fonte("extrabold", 34), fill=config.COR_DESTAQUE, anchor="mm")
@@ -311,10 +334,10 @@ def capa_produto(p: Produto, gancho: str, nome: str, foto: Path, destino: Path) 
         while d.textlength(txt, font=fonte("black", tam)) > x1 - x0 - 70:
             tam -= 4
     else:
-        txt, tam = "Veja o preço no link", 56
-    d.rounded_rectangle((x0, 1206, x1, 1362), 50, fill=config.COR_FUNDO)
-    d.text(((x0 + x1) / 2, 1284), txt, font=fonte("black", tam), fill=config.COR_DESTAQUE, anchor="mm")
-    y = 1376
+        txt, tam = sem_preco, 56
+    d.rounded_rectangle((x0, 1142, x1, 1296), 50, fill=config.COR_FUNDO)
+    d.text(((x0 + x1) / 2, 1219), txt, font=fonte("black", tam), fill=config.COR_DESTAQUE, anchor="mm")
+    y = 1308
     if p.preco and p.desconto:
         f = fonte("bold", 40)
         antes = f"de {formatar_preco(p.preco_antigo)}"
@@ -480,8 +503,10 @@ def quadro_legenda(palavras: list[str], ativa: int, destino: Path) -> Path:
 # ---------------------------------------------------------------------------
 # Vídeo "Top 5" (ranking por nota/vendas)
 # ---------------------------------------------------------------------------
-def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path) -> Path:
-    """Capa do Top 5 com as fotos dos produtos (sem dizer a posição de cada um: isso fica para o vídeo)."""
+def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path, criterio: str = "") -> Path:
+    """Capa do Top 5 com as fotos dos produtos (sem dizer a posição de cada um: isso fica para o vídeo).
+
+    `criterio` vai no selo ("TOP 5 MAIS VENDIDOS"); assim o título fica curto e com letra grande."""
     boas = []
     for foto in fotos:
         try:
@@ -491,18 +516,20 @@ def capa_ranking(titulo: str, fotos: list[Path | None], destino: Path) -> Path:
         except Exception:  # noqa: BLE001 - sem foto ou arquivo que não é imagem
             continue
     if len(boas) < 3:                                 # poucas fotos: a capa só com texto fica melhor
-        return cena_ranking_capa(titulo, destino)
+        return cena_ranking_capa(f"{titulo} {criterio}".strip(), destino)
     img = _fundo_capa()
     d = ImageDraw.Draw(img)
-    f = fonte("black", 78)
-    selo = f"TOP {len(fotos)}"
+    selo, tam = f"TOP {len(fotos)} {criterio.upper()}".strip(), 78
+    while d.textlength(selo, font=fonte("black", tam)) > CAPA_X_ICONE - VM - 80:
+        tam -= 2
+    f = fonte("black", tam)
     w = d.textlength(selo, font=f)
     d.rounded_rectangle((VM, 286, VM + w + 80, 392), 53, fill=config.COR_FUNDO)
     d.text((VM + 40 + w / 2, 339), selo, font=f, fill=config.COR_DESTAQUE, anchor="mm")
-    _titulo_capa(d, titulo.upper(), 404, 692, 92)
+    _titulo_capa(d, titulo.upper(), 406, 640, 112)
     # 3 em cima e o resto embaixo (3 fotos: uma linha só, maior)
     linhas = [boas] if len(boas) == 3 else [boas[:2], boas[2:]] if len(boas) == 4 else [boas[:3], boas[3:5]]
-    vao, topo, fim = 22, 708, 1526
+    vao, topo, fim = 22, 656, 1468
     alt = min((fim - topo - vao * (len(linhas) - 1)) // len(linhas), 520)
     for i, linha in enumerate(linhas):
         larg = min((VW - 2 * 48 - vao * (len(linha) - 1)) // len(linha), 470)

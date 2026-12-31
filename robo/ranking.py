@@ -1038,6 +1038,10 @@ def _titulo(titulo: str, teto: float | None, modo: str = "avaliados") -> str:
     return base + (f" até R$ {int(teto)}" if teto else "")
 
 
+# Na capa o critério vai no selo ("TOP 5 MAIS VENDIDOS") e o título fica só com o tema
+SELO_CAPA = {"custo": "custo-benefício", "selecao": "indicados", "vendidos": "mais vendidos", "avaliados": "bem avaliados"}
+
+
 def _abertura(quantos: int, titulo: str, teto: float | None, modo: str) -> str:
     """Primeira frase falada: curta, para prender nos 2 primeiros segundos. O critério completo do ranking
     fica na legenda do post, fora da tela do vídeo (CDC art. 37: o consumidor vê como a lista foi feita)."""
@@ -1093,8 +1097,11 @@ def publicar(palavra: str, titulo: str, teto: float | None, itens: list[dict], e
             teto = None                      # sem preço conferido, o vídeo não promete "até R$ X"
         titulo_video = _titulo(titulo, teto, modo)
         criterio = CRITERIOS.get(modo, CRITERIOS["avaliados"])
-        montar_capa = arte.capa_ranking if config.CAPA_PRODUTO else (lambda t, _, d: arte.cena_ranking_capa(t, d))
-        capa = montar_capa(titulo_video, fotos, pasta / "capa.jpg")
+        if config.CAPA_PRODUTO:
+            capa = arte.capa_ranking(titulo + (f" até R$ {int(teto)}" if teto else ""), fotos, pasta / "capa.jpg",
+                                     SELO_CAPA.get(modo, SELO_CAPA["avaliados"]))
+        else:
+            capa = arte.cena_ranking_capa(titulo_video, pasta / "capa.jpg")
         cenas = [(capa, 1.3)]
         falas = [_abertura(len(itens), titulo, teto, modo)]
         for pos in range(len(itens), 0, -1):

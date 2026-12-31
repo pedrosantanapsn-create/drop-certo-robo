@@ -17,6 +17,7 @@ from . import config, supabase
 
 API = "https://zernio.com/api/v1"
 CAPA_MS = 100      # quadro usado como capa (sem isso é 1 s): os vídeos do robô já começam na capa
+CAPA_RESERVA_MS = 1500    # vídeo do Muse, se a imagem da capa falhar: no começo o produto ainda está entrando
 
 
 def ativo() -> bool:
@@ -49,8 +50,11 @@ def conta() -> dict:
     return tiktoks[0]
 
 
-def publicar(video: Path, legenda: str) -> str:
-    """Publica o vídeo no TikTok. Devolve o id/status do post no Zernio."""
+def publicar(video: Path, legenda: str, capa: Path | None = None) -> str:
+    """Publica o vídeo no TikTok. Devolve o id/status do post no Zernio.
+
+    `capa` = imagem para os vídeos que NÃO começam na capa (os do Muse). Os do robô já começam nela.
+    """
     if config.TIKTOK_RODAPE and config.TIKTOK_RODAPE not in legenda:
         legenda = legenda.rstrip()[:2190 - len(config.TIKTOK_RODAPE)] + "\n\n" + config.TIKTOK_RODAPE
     alvo = conta()
@@ -59,7 +63,8 @@ def publicar(video: Path, legenda: str) -> str:
         "mediaItems": [{"type": "video", "url": supabase.url_publica(video, "video/mp4")}],
         "platforms": [{"platform": "tiktok", "accountId": alvo["_id"]}],
         "tiktokSettings": {
-            "video_cover_timestamp_ms": CAPA_MS,
+            "video_cover_timestamp_ms": CAPA_RESERVA_MS if capa else CAPA_MS,
+            **({"video_cover_image_url": supabase.url_publica(capa, "image/jpeg")} if capa else {}),
             "privacy_level": "PUBLIC_TO_EVERYONE",
             "allow_comment": True,
             "allow_duet": True,
