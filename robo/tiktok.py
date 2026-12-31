@@ -11,11 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import requests
+from . import config, supabase, zernio
 
-from . import config, supabase
-
-API = "https://zernio.com/api/v1"
 CAPA_MS = 100      # quadro usado como capa (sem isso é 1 s): os vídeos do robô já começam na capa
 
 
@@ -23,30 +20,12 @@ def ativo() -> bool:
     return bool(config.AUTO_POSTAR_TIKTOK and config.ZERNIO_API_KEY and supabase.ativo())
 
 
-def _cabecalhos() -> dict:
-    return {"Authorization": f"Bearer {config.ZERNIO_API_KEY}", "Content-Type": "application/json"}
-
-
-def _erro(r: requests.Response) -> str:
-    try:
-        dados = r.json()
-        return str(dados.get("error") or dados.get("message") or dados)[:200]
-    except ValueError:
-        return r.text[:200]
-
-
 def conta() -> dict:
     """Acha a conta do TikTok conectada no Zernio."""
-    r = requests.get(f"{API}/accounts", headers=_cabecalhos(), timeout=30)
-    if r.status_code >= 300:
-        raise RuntimeError(f"Zernio {r.status_code}: {_erro(r)}")
-    contas = r.json().get("accounts", [])
-    tiktoks = [c for c in contas if c.get("platform") == "tiktok" and c.get("isActive", True)]
-    if config.ZERNIO_TIKTOK_ACCOUNT:
-        tiktoks = [c for c in tiktoks if c.get("_id") == config.ZERNIO_TIKTOK_ACCOUNT] or tiktoks
-    if not tiktoks:
+    achada = zernio.conta("tiktok", config.ZERNIO_TIKTOK_ACCOUNT)
+    if not achada:
         raise RuntimeError("nenhuma conta do TikTok conectada no Zernio")
-    return tiktoks[0]
+    return achada
 
 
 def publicar(video: Path, legenda: str) -> str:
@@ -70,11 +49,7 @@ def publicar(video: Path, legenda: str) -> str:
         },
         "publishNow": True,
     }
-    r = requests.post(f"{API}/posts", headers=_cabecalhos(), json=corpo, timeout=120)
-    if r.status_code >= 300:
-        raise RuntimeError(f"Zernio {r.status_code}: {_erro(r)}")
-    dados = r.json()
-    post = dados.get("post", dados)
+    post = zernio.postar(corpo)
     ident = post.get("_id") or post.get("id") or ""
     status = post.get("status") or ""
     return f"@{alvo.get('username', '')} {status} {ident}".strip()
