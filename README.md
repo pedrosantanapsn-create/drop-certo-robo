@@ -29,6 +29,9 @@ Telegram (você) ──► Supabase (função telegram-robo, modo instantâneo) 
 - **site.yml** publica a pasta `site/` na Netlify sempre que ela muda.
 - Estado (fila, histórico, tokens, horários) fica na tabela `config` do Supabase.
 
+- **Zernio (Instagram e TikTok):** o robô fala a v1 e a v2 da API; em uso fica a v1 até você mandar `/zernio v2` no bot.
+  `/zernio testar` confere a v2 sem publicar e `/zernio v1` volta na hora. A v1 recebe correções até 07/03/2027.
+
 ## 2. Lojas
 
 | Loja | Leitura do produto | Link de afiliado | Sugestões |

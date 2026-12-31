@@ -1425,12 +1425,7 @@ def _id_zernio(status: list[str], rede: str) -> str:
 def _metricas(post_id: str) -> dict | None:
     """{views, curtidas, envios} do post; None = ainda não disponível. Levanta PermissionError se o plano não dá acesso."""
     from . import zernio
-    r = requests.get(f"{zernio.API}/analytics", headers=zernio.cabecalhos(), params={"postId": post_id}, timeout=30)
-    if r.status_code == 402:
-        raise PermissionError(zernio.erro(r))
-    if r.status_code != 200:
-        return None
-    a = (r.json() or {}).get("analytics") or {}
+    a = zernio.metricas(post_id) or {}
     if a.get("views") is None and a.get("impressions") is None:
         return None
     return {"views": int(a.get("views") or a.get("impressions") or 0), "curtidas": int(a.get("likes") or 0),

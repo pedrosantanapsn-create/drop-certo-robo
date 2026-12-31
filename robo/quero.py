@@ -20,8 +20,6 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import requests
-
 from . import amazon, config, instagram, supabase, zernio
 from .fila import FUSO
 from .produto import formatar_preco
@@ -56,6 +54,11 @@ def _dia_do_teste() -> int | None:
     return (datetime.now(FUSO).date() - inicio).days
 
 
+def em_teste() -> bool:
+    dia = _dia_do_teste() if supabase.ativo() else None
+    return dia is not None and dia < DIAS_TESTE
+
+
 def e_a_vez(hora_do_post: int | None) -> bool:
     """Este Top 5 leva o QUERO? Um por dia, trocando de horário a cada dia, para a comparação ser justa."""
     if hora_do_post is None or not supabase.ativo():      # /video_top e /custo ficam fora do teste
@@ -69,19 +72,12 @@ def e_a_vez(hora_do_post: int | None) -> bool:
 # ---------------------------------------------------------------------------
 # Zernio
 # ---------------------------------------------------------------------------
-def _chamar(metodo: str, caminho: str, corpo: dict | None = None) -> dict:
-    r = requests.request(metodo, f"{zernio.API}/{caminho}", headers=zernio.cabecalhos(), json=corpo, timeout=120)
-    if r.status_code >= 300:
-        raise RuntimeError(f"Zernio {r.status_code}: {zernio.erro(r)}")
-    return r.json() if r.content else {}
-
-
-def _apagar(caminho: str) -> bool:
+def _apagar(oque: str, ident: str) -> bool:
     try:
-        _chamar("DELETE", caminho)
+        (zernio.apagar_post if oque == "post" else zernio.apagar_automacao)(ident)
         return True
     except Exception as erro:  # noqa: BLE001
-        print(f"::warning::QUERO: não apagou {caminho}: {str(erro)[:120]}")
+        print(f"::warning::QUERO: não apagou {oque} {ident}: {str(erro)[:120]}")
         return False
 
 
@@ -153,34 +149,31 @@ def publicar_reels(video: Path, legenda: str, capa: Path | None, itens: list[dic
         post_id = str(post.get("_id") or post.get("id") or "")
         if not post_id:
             raise RuntimeError("o Zernio não devolveu o id do rascunho")
-        criada = _chamar("POST", "comment-automations", _automacao(conta, post_id, itens, nomes))
-        automacao_id = str((criada.get("automation") or {}).get("id") or "")
+        automacao_id = zernio.criar_automacao(_automacao(conta, post_id, itens, nomes))
         if not automacao_id:
             raise RuntimeError("o Zernio não devolveu o id da automação")
     except Exception as erro:  # noqa: BLE001 — até aqui é só rascunho: nada foi ao ar
         if automacao_id:
-            _apagar(f"comment-automations/{automacao_id}")
+            _apagar("automacao", automacao_id)
         if post_id:
-            _apagar(f"posts/{post_id}")
+            _apagar("post", post_id)
         raise NaoPublicou(str(erro)[:160]) from erro
 
     falha = ""
     try:
-        resposta = _chamar("PUT", f"posts/{post_id}", {"isDraft": False, "publishNow": True})
-        situacao = str((resposta.get("post") or resposta).get("status") or "")
+        situacao = str(zernio.publicar_rascunho(post_id).get("status") or "")
     except Exception as erro:  # noqa: BLE001 — pode ter publicado mesmo assim (ex.: demorou a responder)
         falha, situacao = str(erro)[:120], ""
     if situacao not in ("published", "publishing", "scheduled"):
         try:
-            resposta = _chamar("GET", f"posts/{post_id}")
-            situacao = str((resposta.get("post") or resposta).get("status") or "")
+            situacao = str(zernio.ler_post(post_id).get("status") or "")
         except Exception as erro:  # noqa: BLE001
             falha = falha or str(erro)[:120]
     if situacao in ("published", "publishing", "scheduled"):
         return f"via Zernio {situacao} {post_id}", automacao_id
     # Só publica o comum se o rascunho sumiu de fato: o Zernio recusa apagar post publicado
-    if situacao in ("draft", "failed", "cancelled") and _apagar(f"posts/{post_id}"):
-        _apagar(f"comment-automations/{automacao_id}")
+    if situacao in ("draft", "failed", "cancelled") and _apagar("post", post_id):
+        _apagar("automacao", automacao_id)
         raise NaoPublicou(falha or f"o Zernio devolveu a situação '{situacao}'")
     raise RuntimeError(f"não deu para saber se o Reels saiu ({falha or situacao or 'sem resposta'}). "
                        "Confira o perfil antes de postar de novo")
@@ -210,7 +203,7 @@ def resultado() -> str:
     soma, lidos = {"dmsSent": 0, "dmsFailed": 0}, 0
     for h in com:
         try:
-            dados = (_chamar("GET", f"comment-automations/{h['quero']}").get("automation") or {}).get("stats") or {}
+            dados = zernio.numeros_automacao(h["quero"])
         except Exception as erro:  # noqa: BLE001
             print(f"::warning::QUERO resultado: {str(erro)[:120]}")
             continue
@@ -235,7 +228,7 @@ def _conferir_zernio() -> tuple[bool, str]:
     if not conta.get("profileId"):
         return False, "❌ O Zernio não informou o perfil da conta do Instagram."
     try:
-        _chamar("GET", "comment-automations")
+        zernio.conferir_automacoes()
     except Exception as erro:  # noqa: BLE001
         return False, f"❌ O Zernio não liberou as automações: {str(erro)[:160]}"
     return True, (f"✅ Zernio respondeu e o Instagram @{conta.get('username', '')} está conectado. A permissão para "
