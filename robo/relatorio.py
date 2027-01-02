@@ -68,9 +68,9 @@ def _historico() -> list[dict]:
 
 
 def postados_hoje(rede: str) -> int:
-    """Quantos posts saíram hoje (horário de Brasília) numa rede ("tiktok", "instagram"…)."""
+    """Quantos posts saíram hoje (horário de Brasília) numa rede ("tiktok", "instagram"…). Não conta os extras."""
     inicio = datetime.now(FUSO).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    return sum(1 for p in _historico() if p.get("t", 0) >= inicio and p.get(rede))
+    return sum(1 for p in _historico() if p.get("t", 0) >= inicio and p.get(rede) and not p.get("extra"))
 
 
 def ultimo_post(rede: str) -> float:
@@ -78,8 +78,11 @@ def ultimo_post(rede: str) -> float:
     return max((p.get("t", 0) for p in _historico() if p.get(rede)), default=0)
 
 
-def registrar_post(nome: str, preco: float | None, link: str, status: list[str]) -> None:
-    """Anota o post no histórico (chamado no fim de cada oferta processada)."""
+def registrar_post(nome: str, preco: float | None, link: str, status: list[str], extra: bool = False) -> None:
+    """Anota o post no histórico (chamado no fim de cada oferta processada).
+
+    extra = não gasta a vaga diária dos vídeos de oferta (animação da pasta prontos/).
+    """
     if not supabase.ativo():
         return
     def deu_certo(rede: str) -> bool:
@@ -95,6 +98,7 @@ def registrar_post(nome: str, preco: float | None, link: str, status: list[str])
         "instagram": deu_certo("Instagram"),
         "tiktok": deu_certo("TikTok"),
         "site": deu_certo("Site"),
+        **({"extra": True} if extra else {}),
     }
     lista = (_historico() + [item])[-MAX_HISTORICO:]
     supabase.gravar_config(CHAVE_HISTORICO, json.dumps(lista, ensure_ascii=False))
