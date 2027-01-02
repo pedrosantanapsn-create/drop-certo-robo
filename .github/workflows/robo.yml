@@ -227,7 +227,7 @@ jobs:
             echo "tem=nao" >> "$GITHUB_OUTPUT"
           fi
 
-      # Sem os vídeos da pasta prontos/ (pesados): o robô busca só o do dia, na hora de usar
+      # Sem os vídeos e as capas da pasta prontos/ (pesados): o robô busca só os do dia, na hora de usar
       - uses: actions/checkout@v6
         if: steps.checar.outputs.tem == 'sim' || steps.checar.outputs.canais == 'sim'
         with:
@@ -235,6 +235,7 @@ jobs:
           sparse-checkout: |
             /*
             !/prontos/*/video.mp4
+            !/prontos/*/capa.jpg
 
       - uses: actions/setup-python@v6
         if: steps.checar.outputs.tem == 'sim' || steps.checar.outputs.canais == 'sim'

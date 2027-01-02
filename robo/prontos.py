@@ -67,17 +67,33 @@ def lista() -> list[dict]:
     return sorted(videos, key=lambda v: (v["quando"], v["id"]))
 
 
-def _arquivo(video: dict, destino: Path) -> Path:
-    """O mp4, conferido pelo sha256. O checkout do robô não traz os mp4, então ele busca só este no GitHub."""
-    caminho = PASTA / video["id"] / "video.mp4"
+def _baixar(video: dict, nome: str) -> bytes:
+    """O checkout do robô não traz os mp4 nem as capas: ele busca no GitHub só os do vídeo da vez."""
+    caminho = PASTA / video["id"] / nome
     if caminho.exists():
-        dados = caminho.read_bytes()
-    else:
-        r = subprocess.run(["git", "show", f"HEAD:prontos/{video['id']}/video.mp4"], cwd=PASTA.parent,
-                           capture_output=True, timeout=180)
-        if r.returncode:
-            raise RuntimeError(f"não consegui baixar o vídeo: {r.stderr.decode(errors='replace')[-150:]}")
-        dados = r.stdout
+        return caminho.read_bytes()
+    r = subprocess.run(["git", "show", f"HEAD:prontos/{video['id']}/{nome}"], cwd=PASTA.parent,
+                       capture_output=True, timeout=180)
+    if r.returncode:
+        raise RuntimeError(f"não consegui baixar {nome}: {r.stderr.decode(errors='replace')[-150:]}")
+    return r.stdout
+
+
+def _capa(video: dict, destino: Path) -> Path | None:
+    """A capa é opcional: sem ela, a rede usa o primeiro quadro, que já é a capa."""
+    try:
+        dados = _baixar(video, "capa.jpg")
+    except Exception as erro:  # noqa: BLE001
+        print(f"::warning::Vídeo pronto {video['id']}: sem capa ({str(erro)[:100]})")
+        return None
+    saida = destino / f"{video['id']}.jpg"
+    saida.write_bytes(dados)
+    return saida
+
+
+def _arquivo(video: dict, destino: Path) -> Path:
+    """O mp4, conferido pelo sha256."""
+    dados = _baixar(video, "video.mp4")
     if hashlib.sha256(dados).hexdigest() != video.get("sha256"):
         raise RuntimeError("o arquivo do vídeo não confere com o aprovado (sha256 diferente)")
     saida = destino / f"{video['id']}.mp4"
@@ -185,8 +201,7 @@ def _publicar(video: dict, estado: dict, enviar) -> list[str]:
                       "eu não repito para não publicar em dobro.")
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = _arquivo(video, Path(pasta))
-        capa = PASTA / video["id"] / "capa.jpg"
-        capa = capa if capa.exists() else None
+        capa = _capa(video, Path(pasta))
         envios = {"instagram": (instagram.ativo, lambda: instagram.publicar_reels(arquivo, video["legenda"], capa=capa)),
                   "tiktok": (tiktok.ativo, lambda: tiktok.publicar(arquivo, video["legenda"]))}
         for rede, (ativo, publicar) in envios.items():
@@ -206,7 +221,7 @@ def _publicar(video: dict, estado: dict, enviar) -> list[str]:
     e["feito"] = int(datetime.now(FUSO).timestamp())
     _gravar(estado)
     if "ok" in feitas.values():
-        relatorio.registrar_post(video["titulo"], None, config.SITE_URL, status)
+        relatorio.registrar_post(video["titulo"], None, config.SITE_URL, status, extra=True)
     enviar("\n".join([f"🎬 {video['titulo']}", "", *(status or ["• Nenhuma rede ligada: nada foi publicado."])]))
     return status
 
